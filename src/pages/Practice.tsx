@@ -1,0 +1,244 @@
+import React, { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { AnimatePresence, motion } from "framer-motion";
+import { CheckCircle2Icon, ChevronDownIcon, XCircleIcon } from "lucide-react";
+import { CameraView } from "../components/CameraView";
+import { HandSign } from "../components/HandSign";
+import { RecognitionStatus } from "../components/RecognitionStatus";
+import { Button, PageHeader, ProgressBar } from "../components/ui";
+import { alphabet } from "../data/alphabet";
+import { useHandSign } from "../hooks/useHandSign";
+import { useProgress } from "../store/progress";
+
+const HOLD_MS = 1000;
+type Result = { letter: string; accuracy: number } | null;
+
+export function Practice() {
+  const [params, setParams] = useSearchParams();
+  const word = (params.get("word") ?? "").toUpperCase().replace(/[^A-Z]/g, "");
+  const [wordPos, setWordPos] = useState(0);
+  const target = word ? word[Math.min(wordPos, word.length - 1)] : (params.get("letter") ?? "A").toUpperCase();
+  const info = alphabet.find((l) => l.letter === target) ?? alphabet[0];
+
+  const [cameraOn, setCameraOn] = useState(false);
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+  const [result, setResult] = useState<Result>(null);
+  const [hold, setHold] = useState(0);
+  const { addAttempt, addSession } = useProgress();
+  const rec = useHandSign(video, { enabled: cameraOn && !result });
+
+  const holdRef = useRef<{ start: number | null; confs: number[]; best: number; sessionLogged: boolean }>({ start: null, confs: [], best: 0, sessionLogged: false });
+
+  // Reset when the target changes.
+  useEffect(() => {
+    setResult(null);
+    setHold(0);
+    holdRef.current.start = null;
+    holdRef.current.confs = [];
+    holdRef.current.best = 0;
+  }, [target, word]);
+
+  useEffect(() => setWordPos(0), [word]);
+
+  function save(letter: string, accuracy: number) {
+    addAttempt(letter, accuracy);
+    if (!holdRef.current.sessionLogged) {
+      addSession("practice");
+      holdRef.current.sessionLogged = true;
+    }
+  }
+
+  // Success = the target letter is recognised and held steady for ~1 second.
+  useEffect(() => {
+    if (result || !cameraOn) return;
+    const h = holdRef.current;
+    if (rec.rawLetter === target) h.best = Math.max(h.best, rec.confidence);
+    if (rec.letter === target) {
+      const now = performance.now();
+      if (h.start === null) {
+        h.start = now;
+        h.confs = [];
+      }
+      h.confs.push(rec.confidence);
+      const elapsed = now - h.start;
+      setHold(Math.min(1, elapsed / HOLD_MS));
+      if (elapsed >= HOLD_MS) {
+        const accuracy = Math.round((h.confs.reduce((s, c) => s + c, 0) / h.confs.length) * 100);
+        setResult({ letter: target, accuracy });
+        save(target, accuracy);
+        h.start = null;
+        h.best = 0;
+        setHold(0);
+      }
+    } else if (h.start !== null) {
+      h.start = null;
+      setHold(0);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rec, target, cameraOn, result]);
+
+  // Word mode: advance automatically after each correct letter.
+  useEffect(() => {
+    if (!word || !result || wordPos >= word.length - 1) return;
+    const t = setTimeout(() => {
+      setWordPos((p) => p + 1);
+      setResult(null);
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [result, word, wordPos]);
+
+  /** Record an unsuccessful attempt when the learner moves on after really trying. */
+  function logMiss() {
+    const h = holdRef.current;
+    if (!result && cameraOn && h.best > 0) save(target, Math.round(h.best * 100 * 0.6));
+  }
+
+  const setTarget = (l: string) => {
+    logMiss();
+    setParams({ letter: l });
+  };
+  const nextLetter = () => {
+    const i = alphabet.findIndex((l) => l.letter === target);
+    setTarget(alphabet[(i + 1) % alphabet.length].letter);
+  };
+  const retry = () => {
+    logMiss();
+    setResult(null);
+    setHold(0);
+    holdRef.current.best = 0;
+  };
+
+  const wrong = !result && rec.letter && rec.letter !== target;
+  const wordDone = word && result && wordPos >= word.length - 1;
+
+  return (
+    <div>
+      <PageHeader title="Practice" subtitle={word ? `Fingerspell the word ${word}, one letter at a time.` : "Use your camera to practice ASL signs."} />
+
+      <div className="grid gap-8 lg:grid-cols-[1.5fr_1fr]">
+        <div className="space-y-4">
+          <CameraView active={cameraOn} onReady={setVideo} hand={rec.hand}>
+            {hold > 0 && (
+              <div className="absolute inset-x-6 bottom-6">
+                <ProgressBar value={hold * 100} tone="success" className="h-2" />
+                <p className="mt-1 text-center text-xs font-medium text-white">Hold it…</p>
+              </div>
+            )}
+          </CameraView>
+          <RecognitionStatus rec={rec} cameraOn={cameraOn} />
+          <div className="flex flex-wrap items-end gap-3">
+            {!word && (
+              <div className="flex-1">
+                <label htmlFor="letter" className="mb-1.5 block text-sm font-medium text-ink">
+                  Letter
+                </label>
+                <div className="relative max-w-[200px]">
+                  <select
+                    id="letter"
+                    value={target}
+                    onChange={(e) => setTarget(e.target.value)}
+                    className="h-10 w-full appearance-none rounded-lg border border-line bg-surface px-3 text-sm text-ink focus:border-accent focus:outline-none"
+                  >
+                    {alphabet.map((l) => (
+                      <option key={l.letter}>{l.letter}</option>
+                    ))}
+                  </select>
+                  <ChevronDownIcon className="pointer-events-none absolute right-3 top-3 h-4 w-4 text-muted" />
+                </div>
+              </div>
+            )}
+            {word && (
+              <div className="flex flex-1 gap-1.5" aria-label="Word progress">
+                {word.split("").map((c, i) => (
+                  <span
+                    key={i}
+                    className={`flex h-10 w-9 items-center justify-center rounded-lg text-lg font-semibold ring-1 ${
+                      i < wordPos || (i === wordPos && result) ? "bg-success/15 text-success ring-success/40" : i === wordPos ? "bg-accent text-ink ring-accent" : "bg-surface text-muted ring-line"
+                    }`}
+                  >
+                    {c}
+                  </span>
+                ))}
+              </div>
+            )}
+            <Button variant={cameraOn ? "secondary" : "primary"} onClick={() => setCameraOn((c) => !c)}>
+              {cameraOn ? "Stop camera" : "Start camera"}
+            </Button>
+          </div>
+        </div>
+
+        <aside className="flex flex-col rounded-2xl bg-surface p-6 ring-1 ring-line">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-sm text-muted">Target letter</p>
+              <p className="mt-1 text-7xl font-semibold tracking-tight text-ink">{target}</p>
+            </div>
+            <HandSign letter={target} className="h-32 w-28 rounded-xl bg-canvas" />
+          </div>
+          <p className="mt-2 text-sm text-muted">{info.handPosition.join(" ")}</p>
+
+          <div className="mt-6 flex-1 border-t border-line pt-6" aria-live="polite">
+            <p className="text-sm text-muted">Detected sign</p>
+            <AnimatePresence mode="wait">
+              {result ? (
+                <motion.div key="res" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
+                  <div className="mt-1 flex items-center justify-between">
+                    <span className="text-4xl font-semibold text-ink">{result.letter}</span>
+                    <CheckCircle2Icon className="h-6 w-6 text-success" />
+                  </div>
+                  <div className="mb-2 mt-6 flex justify-between text-sm">
+                    <span className="text-muted">Accuracy</span>
+                    <span className="font-medium text-ink">{result.accuracy}%</span>
+                  </div>
+                  <ProgressBar value={result.accuracy} tone="success" />
+                  <p className="mt-4 text-sm text-success">{wordDone ? `You spelled ${word}! 🎉` : "Great — your hand position is correct."}</p>
+                </motion.div>
+              ) : (
+                <motion.div key="live" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                  {cameraOn && rec.handDetected && !rec.modelMissing ? (
+                    <>
+                      <div className="mt-1 flex items-center justify-between">
+                        <span className={`text-4xl font-semibold ${rec.rawLetter === target ? "text-success" : "text-ink"}`}>{rec.rawLetter ?? "—"}</span>
+                        {wrong && <XCircleIcon className="h-6 w-6 text-danger" />}
+                      </div>
+                      <div className="mb-2 mt-6 flex justify-between text-sm">
+                        <span className="text-muted">Confidence</span>
+                        <span className="font-medium tabular-nums text-ink">{Math.round(rec.confidence * 100)}%</span>
+                      </div>
+                      <ProgressBar value={rec.confidence * 100} tone={rec.rawLetter === target ? "success" : "accent"} />
+                      {wrong && (
+                        <div className="mt-4 rounded-lg bg-danger/10 p-3 text-sm text-ink">
+                          <p className="font-medium text-danger">
+                            That looks like {rec.letter}, not {target}.
+                          </p>
+                          <ul className="mt-1 list-disc pl-5 text-muted">
+                            {info.handPosition.map((h) => (
+                              <li key={h}>{h}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <p className="mt-2 text-sm text-subtle">{cameraOn ? "Hold the sign steady…" : "Start the camera to begin."}</p>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          <div className="mt-8 grid grid-cols-2 gap-3">
+            <Button variant="secondary" onClick={retry} disabled={!cameraOn}>
+              Try again
+            </Button>
+            {word ? (
+              <Button onClick={() => (wordDone ? setParams({}) : setWordPos((p) => Math.min(word.length - 1, p + 1)))}>{wordDone ? "Done" : "Skip letter"}</Button>
+            ) : (
+              <Button onClick={nextLetter}>Next letter</Button>
+            )}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

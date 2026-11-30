@@ -1,0 +1,103 @@
+/* @import url() FONT IMPORTS MUST ALWAYS BE AT THE VERY TOP OF THIS FILE, ABOVE THE TAILWIND IMPORTS — DO NOT DELETE THIS COMMENT */
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@1,700;1,800&family=Inter:wght@400;500;600;700&display=swap');
+
+/* CRITICAL: THE FOLLOWING TAILWIND IMPORTS MUST NEVER BE DELETED OR REORDERED — DO NOT DELETE THIS COMMENT */
+@import 'tailwindcss/base';
+@import 'tailwindcss/components';
+@import 'tailwindcss/utilities';
+
+/* END TAILWIND IMPORTS — ALL OTHER CSS MUST GO BELOW THIS LINE */
+
+/* Theme tokens (RGB triplets). .hc = High contrast setting. */
+:root {
+  --c-canvas: 14 2 32;
+  --c-surface: 25 5 51;
+  --c-ink: 255 241 241;
+  --c-muted: 199 166 228;
+  --c-subtle: 143 110 184;
+  --c-line: 52 22 90;
+  --c-lilac: 233 179 251;
+  --c-violet: 111 0 255;
+  --c-deep: 59 2 112;
+  --c-accent: 111 0 255;
+  --c-accent-hover: 132 51 255;
+  --c-accent-soft: 43 11 82;
+  --c-success: 99 217 165;
+  --c-danger: 255 107 143;
+  --c-warning: 255 196 87;
+}
+html.hc {
+  --c-canvas: 0 0 0;
+  --c-surface: 10 10 10;
+  --c-ink: 255 255 255;
+  --c-muted: 235 235 235;
+  --c-subtle: 200 200 200;
+  --c-line: 160 160 160;
+  --c-lilac: 255 230 0;
+  --c-violet: 120 60 255;
+  --c-deep: 40 0 90;
+  --c-accent: 100 40 255;
+  --c-accent-hover: 130 80 255;
+  --c-accent-soft: 40 40 40;
+  --c-success: 80 255 160;
+  --c-danger: 255 90 120;
+  --c-warning: 255 220 0;
+}
+html.hc body { background-image: none; }
+html.hc .text-gradient { background: none; color: rgb(var(--c-ink)); }
+html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  @apply bg-canvas text-ink font-sans antialiased;
+  background-image:
+    radial-gradient(60% 45% at 50% 0%, rgba(111, 0, 255, 0.28) 0%, rgba(59, 2, 112, 0.12) 55%, transparent 100%),
+    radial-gradient(50% 40% at 100% 100%, rgba(111, 0, 255, 0.16) 0%, transparent 100%);
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+}
+h1 {
+  font-family: "Barlow Condensed", Impact, sans-serif;
+  font-style: italic;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 0.95;
+}
+.text-gradient {
+  background: linear-gradient(180deg, #E9B3FB 0%, #FFF1F1 90%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  padding-right: 0.08em;
+}
+.focus-visible\:ring-accent:focus-visible {
+  --tw-ring-color: rgb(var(--c-lilac));
+}
+:focus-visible {
+  --tw-ring-offset-color: rgb(var(--c-canvas));
+}
+::selection {
+  background: rgb(var(--c-accent));
+  color: rgb(var(--c-ink));
+}
+mark.hl {
+  background: rgb(var(--c-accent) / 0.45);
+  color: rgb(var(--c-ink));
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
