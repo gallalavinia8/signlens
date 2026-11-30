@@ -12,6 +12,8 @@ type CameraViewProps = {
   hand?: HandResult | null;
   /** Optional caption bar at the bottom of the feed. */
   caption?: string;
+  /** Label drawn on a box around the hand, e.g. "A: 98.2%". */
+  handLabel?: { text: string; tone?: "match" | "default" | "warn" } | null;
   children?: React.ReactNode;
 };
 
@@ -36,7 +38,7 @@ function describeError(e: unknown): string {
 }
 
 export const CameraView = forwardRef<HTMLVideoElement | null, CameraViewProps>(function CameraView(
-  { active, className = "", onReady, hand, caption, children },
+  { active, className = "", onReady, hand, caption, handLabel, children },
   ref
 ) {
   const { settings, update } = useSettings();
@@ -162,7 +164,39 @@ export const CameraView = forwardRef<HTMLVideoElement | null, CameraViewProps>(f
       ctx.arc(k[i].x, k[i].y, lw * 1.6, 0, Math.PI * 2);
       ctx.fill();
     }
-  }, [hand, state]);
+
+    // Bounding box + "LETTER: 98.2%" label (like a detector demo).
+    const pad = lw * 6;
+    const xs = k.map((p) => p.x);
+    const ys = k.map((p) => p.y);
+    const x1 = Math.max(0, Math.min(...xs) - pad);
+    const y1 = Math.max(0, Math.min(...ys) - pad);
+    const x2 = Math.min(canvas.width, Math.max(...xs) + pad);
+    const y2 = Math.min(canvas.height, Math.max(...ys) + pad);
+    const boxColor = handLabel?.tone === "match" ? "#63D9A5" : handLabel?.tone === "warn" ? "#FFC457" : "#E040FB";
+    ctx.strokeStyle = boxColor;
+    ctx.lineWidth = lw;
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+
+    if (handLabel?.text) {
+      const fs = Math.max(16, canvas.width / 26);
+      ctx.font = `700 ${fs}px Inter, system-ui, sans-serif`;
+      const tw = ctx.measureText(handLabel.text).width;
+      const bh = fs * 1.55;
+      const bw = tw + fs;
+      const by = y1 - bh >= 0 ? y1 - bh : y1;
+      // The canvas is mirrored with CSS (selfie view), so un-mirror the text.
+      ctx.save();
+      ctx.translate(x2, by);
+      ctx.scale(-1, 1);
+      ctx.fillStyle = boxColor;
+      ctx.fillRect(0, 0, bw, bh);
+      ctx.fillStyle = "#0E0220";
+      ctx.textBaseline = "middle";
+      ctx.fillText(handLabel.text, fs / 2, bh / 2 + 1);
+      ctx.restore();
+    }
+  }, [hand, state, handLabel?.text, handLabel?.tone]);
 
   function switchCamera() {
     if (devices.length < 2) return;

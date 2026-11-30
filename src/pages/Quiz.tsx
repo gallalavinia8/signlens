@@ -4,6 +4,7 @@ import { CameraIcon, CheckCircle2Icon, EyeIcon, TimerIcon, XCircleIcon } from "l
 import { Button, ButtonLink, PageHeader, ProgressBar } from "../components/ui";
 import { HandSign, SignMedia } from "../components/HandSign";
 import { CameraView } from "../components/CameraView";
+import { handLabelFor } from "../lib/handLabel";
 import { RecognitionStatus } from "../components/RecognitionStatus";
 import { generateQuiz, type QuizMode, type QuizQuestion } from "../data/quiz";
 import { alphabet } from "../data/alphabet";
@@ -292,7 +293,7 @@ function ShowQuestion({ q, header, onDone }: { q: QuizQuestion; header: React.Re
   return (
     <div className="grid gap-8 lg:grid-cols-[1.4fr_1fr]">
       <div className="space-y-4">
-        <CameraView active={cameraOn} onReady={setVideo} hand={rec.hand} />
+        <CameraView active={cameraOn} onReady={setVideo} hand={rec.hand} handLabel={handLabelFor(rec)} />
         <RecognitionStatus rec={rec} cameraOn={cameraOn} />
         {!cameraOn && <Button onClick={() => setCameraOn(true)}>Start camera</Button>}
       </div>

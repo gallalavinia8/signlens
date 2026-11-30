@@ -25,7 +25,7 @@ export function RecognitionStatus({ rec, cameraOn }: { rec: HandSignState; camer
           </Link>
         }
       >
-        No trained model yet — open /train to record your signs.
+        No trained model yet, so SignLens can’t show a match percentage. Record your signs in Train model first, then come back.
       </Notice>
     );
   if (!rec.handDetected) return <Notice>No hand detected. Hold one hand inside the frame, in good light.</Notice>;

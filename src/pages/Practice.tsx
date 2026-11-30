@@ -8,6 +8,7 @@ import { RecognitionStatus } from "../components/RecognitionStatus";
 import { Button, PageHeader, ProgressBar } from "../components/ui";
 import { alphabet } from "../data/alphabet";
 import { useHandSign } from "../hooks/useHandSign";
+import { handLabelFor, pct } from "../lib/handLabel";
 import { useProgress } from "../store/progress";
 
 const HOLD_MS = 1000;
@@ -117,7 +118,7 @@ export function Practice() {
 
       <div className="grid gap-8 lg:grid-cols-[1.5fr_1fr]">
         <div className="space-y-4">
-          <CameraView active={cameraOn} onReady={setVideo} hand={rec.hand}>
+          <CameraView active={cameraOn} onReady={setVideo} hand={rec.hand} handLabel={result ? null : handLabelFor(rec, target)}>
             {hold > 0 && (
               <div className="absolute inset-x-6 bottom-6">
                 <ProgressBar value={hold * 100} tone="success" className="h-2" />
@@ -203,7 +204,7 @@ export function Practice() {
                       </div>
                       <div className="mb-2 mt-6 flex justify-between text-sm">
                         <span className="text-muted">Confidence</span>
-                        <span className="font-medium tabular-nums text-ink">{Math.round(rec.confidence * 100)}%</span>
+                        <span className="font-medium tabular-nums text-ink">{pct(rec.confidence)}</span>
                       </div>
                       <ProgressBar value={rec.confidence * 100} tone={rec.rawLetter === target ? "success" : "accent"} />
                       {wrong && (

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { CopyIcon, DeleteIcon, EraserIcon, PauseIcon, PlayIcon, SpaceIcon, SquareIcon, Volume2Icon } from "lucide-react";
 import { CameraView } from "../components/CameraView";
+import { handLabelFor } from "../lib/handLabel";
 import { HandSign } from "../components/HandSign";
 import { RecognitionStatus } from "../components/RecognitionStatus";
 import { Button, PageHeader, ProgressBar, Segmented } from "../components/ui";
@@ -109,7 +110,7 @@ export function Translate() {
       {mode === "camera" ? (
         <div className="mt-8 grid gap-8 lg:grid-cols-[1.3fr_1fr]">
           <div className="space-y-4">
-            <CameraView active={running} onReady={setVideo} hand={rec.hand} caption={settings.captions ? text.slice(-24) : undefined}>
+            <CameraView active={running} onReady={setVideo} hand={rec.hand} handLabel={handLabelFor(rec)} caption={settings.captions ? text.slice(-24) : undefined}>
               {flash && <span className="absolute right-6 top-14 rounded-xl bg-accent px-4 py-2 text-4xl font-bold text-ink shadow-lg">{flash}</span>}
             </CameraView>
             <RecognitionStatus rec={rec} cameraOn={running} />

@@ -1,8 +1,7 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { ArrowLeftIcon } from "lucide-react";
-import { Logo } from "./Logo";
-import { images } from "../data/images";
+import { Logo, LogoMark } from "./Logo";
 
 type AuthLayoutProps = {
   tagline: string;
@@ -16,9 +15,7 @@ export function AuthLayout({ tagline, children, backToLogin }: AuthLayoutProps) 
       <aside className="hidden flex-col justify-between border-r border-line bg-deep/30 p-10 lg:flex">
         <Logo />
         <div className="mx-auto max-w-sm text-center">
-          <div className="mx-auto w-64 overflow-hidden rounded-3xl bg-ink shadow-[0_24px_70px_-18px_rgba(111,0,255,0.8)]">
-            <img src={images.auth} alt="" className="w-full mix-blend-multiply" />
-          </div>
+          <LogoMark className="mx-auto w-64" />
           <p className="mt-8 font-display text-3xl font-extrabold italic leading-none text-gradient">{tagline}</p>
         </div>
         <p className="text-xs text-subtle">© 2026 SignLens</p>

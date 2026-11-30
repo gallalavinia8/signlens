@@ -1,9 +1,8 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { ArrowRightIcon } from "lucide-react";
-import { Logo } from "../components/Logo";
+import { Logo, LogoMark } from "../components/Logo";
 import { ButtonLink } from "../components/ui";
-import { images } from "../data/images";
 
 const features = [
 { title: "Learn", text: "A clear guide to all 26 letters of the ASL alphabet, one hand shape at a time." },
@@ -46,8 +45,8 @@ export function Landing() {
               </a>
             </div>
           </div>
-          <div className="overflow-hidden rounded-3xl bg-ink shadow-[0_30px_90px_-20px_rgba(111,0,255,0.7)] ring-1 ring-lilac/40">
-            <img src={images.hero} alt="Line drawing of a hand signing inside a camera frame" className="h-full w-full object-cover mix-blend-multiply" />
+          <div className="flex justify-center">
+            <LogoMark className="w-full max-w-md ring-1 ring-lilac/40" />
           </div>
         </section>
 

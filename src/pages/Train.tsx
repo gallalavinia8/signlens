@@ -4,6 +4,7 @@ import { CameraView } from "../components/CameraView";
 import { RecognitionStatus } from "../components/RecognitionStatus";
 import { Button, ConfirmDialog, Notice, PageHeader, ProgressBar } from "../components/ui";
 import { useHandSign } from "../hooks/useHandSign";
+import { handLabelFor, pct } from "../lib/handLabel";
 import { toFeatures } from "../lib/features";
 import type { HandResult } from "../lib/handModel";
 import { getBackendName } from "../lib/handModel";
@@ -139,13 +140,27 @@ export function Train() {
 
   return (
     <div>
-      <PageHeader title="Train model" subtitle="Record about 100 samples per letter, then train. Everything runs and stays in this browser." />
+      <PageHeader title="Train model" subtitle="Teach SignLens to recognize signs. Everything runs and stays in this browser." />
+
+      <section className="mb-8 rounded-2xl bg-surface p-6 ring-1 ring-line">
+        <h2 className="text-base font-semibold text-ink">What is this for?</h2>
+        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted">
+          SignLens recognizes a sign by comparing your hand shape to examples it has already seen. This page is where those examples come from. Members of the ASL community (Deaf and
+          hard-of-hearing signers, interpreters, teachers and learners) record their own hands here, so the recognizer works for many different hands, skin tones, camera angles and lighting,
+          not just one person’s. Without a trained model, Practice, Translate and Quiz can’t show a match percentage.
+        </p>
+        <ol className="mt-4 grid gap-3 text-sm text-muted md:grid-cols-3">
+          <li className="rounded-xl bg-canvas p-4 ring-1 ring-line"><span className="font-semibold text-ink">1. Record.</span> Pick a letter and sign it. About 100 samples per letter, from different people if you can.</li>
+          <li className="rounded-xl bg-canvas p-4 ring-1 ring-line"><span className="font-semibold text-ink">2. Train.</span> Press Train model. It takes about a minute and the result is saved in this browser.</li>
+          <li className="rounded-xl bg-canvas p-4 ring-1 ring-line"><span className="font-semibold text-ink">3. Share.</span> Download the model into public/model/ so every learner gets it, or export/import datasets to pool samples.</li>
+        </ol>
+      </section>
 
       {message && <Notice tone={message.tone} className="mb-6">{message.text}</Notice>}
 
       <div className="grid gap-8 lg:grid-cols-[1.3fr_1fr]">
         <div className="space-y-4">
-          <CameraView active={cameraOn} onReady={setVideo} hand={rec.hand}>
+          <CameraView active={cameraOn} onReady={setVideo} hand={rec.hand} handLabel={!recording && !rec.modelMissing ? handLabelFor(rec) : null}>
             {recording && (
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/30">
                 <span className="font-display text-8xl font-extrabold italic text-white">{recording.letter}</span>
@@ -158,7 +173,7 @@ export function Train() {
           </CameraView>
           {cameraOn && !rec.modelMissing && rec.rawLetter && !recording && (
             <p className="text-sm text-muted">
-              Live test: <span className="font-semibold text-ink">{rec.rawLetter}</span> · {Math.round(rec.confidence * 100)}%
+              Live test: <span className="font-semibold text-ink">{rec.rawLetter}</span> · {pct(rec.confidence)}
             </p>
           )}
           {cameraOn && (rec.error || rec.loading || !rec.handDetected) && <RecognitionStatus rec={{ ...rec, modelMissing: false }} cameraOn={cameraOn} />}
