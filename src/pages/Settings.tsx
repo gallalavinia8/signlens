@@ -8,7 +8,7 @@ import { useSettings, type Settings as S } from "../store/settings";
 import { languages } from "./Communicate";
 import { useScreenInit } from "../useScreenInit.js";
 
-type Section = "profile" | "password" | "notifications" | "accessibility" | "camera" | "language" | "developer";
+type Section = "profile" | "password" | "notifications" | "accessibility" | "camera" | "language";
 
 const sections: { id: Section; label: string }[] = [
   { id: "profile", label: "Profile" },
@@ -16,12 +16,11 @@ const sections: { id: Section; label: string }[] = [
   { id: "notifications", label: "Notifications" },
   { id: "accessibility", label: "Accessibility" },
   { id: "camera", label: "Camera" },
-  { id: "language", label: "Language" },
-  { id: "developer", label: "Developer" }
+  { id: "language", label: "Language" }
 ];
 
 type BoolKey = { [K in keyof S]: S[K] extends boolean ? K : never }[keyof S];
-const toggles: Record<"notifications" | "accessibility" | "developer", { id: BoolKey; label: string; hint: string }[]> = {
+const toggles: Record<"notifications" | "accessibility", { id: BoolKey; label: string; hint: string }[]> = {
   notifications: [
     { id: "dailyReminder", label: "Daily practice reminder", hint: "A gentle nudge each evening." },
     { id: "weeklySummary", label: "Weekly progress summary", hint: "Delivered by email on Sundays." }
@@ -30,8 +29,7 @@ const toggles: Record<"notifications" | "accessibility" | "developer", { id: Boo
     { id: "captions", label: "Always show captions", hint: "Show text captions in Talk and Translate." },
     { id: "reduceMotion", label: "Reduce motion", hint: "Turn off animations across the app." },
     { id: "highContrast", label: "High contrast", hint: "Black background, brighter text and controls." }
-  ],
-  developer: [{ id: "devMode", label: "Show model trainer", hint: "Adds “Train model” to the menu (for admins recording signs)." }]
+  ]
 };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -162,7 +160,7 @@ export function Settings() {
             </form>
           )}
 
-          {(section === "notifications" || section === "accessibility" || section === "developer") && (
+          {(section === "notifications" || section === "accessibility") && (
             <ul className="divide-y divide-line border-y border-line">
               {toggles[section].map((t) => (
                 <li key={t.id} className="flex items-center justify-between gap-6 py-4">
@@ -234,11 +232,6 @@ export function Settings() {
             </div>
           )}
 
-          {section === "developer" && (
-            <Button variant="secondary" onClick={() => navigate("/train")}>
-              Open model trainer
-            </Button>
-          )}
         </div>
       </div>
     </div>

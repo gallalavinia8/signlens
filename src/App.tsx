@@ -16,7 +16,6 @@ import { Dictionary } from "./pages/Dictionary";
 import { Quiz } from "./pages/Quiz";
 import { Progress } from "./pages/Progress";
 import { Settings } from "./pages/Settings";
-import { Train } from "./pages/Train";
 
 export function App() {
   return (
@@ -38,7 +37,6 @@ export function App() {
               <Route path="/quiz" element={<Quiz />} />
               <Route path="/progress" element={<Progress />} />
               <Route path="/settings" element={<Settings />} />
-              <Route path="/train" element={<Train />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

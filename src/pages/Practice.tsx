@@ -196,7 +196,7 @@ export function Practice() {
                 </motion.div>
               ) : (
                 <motion.div key="live" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-                  {cameraOn && rec.handDetected && !rec.modelMissing ? (
+                  {cameraOn && rec.handDetected ? (
                     <>
                       <div className="mt-1 flex items-center justify-between">
                         <span className={`text-4xl font-semibold ${rec.rawLetter === target ? "text-success" : "text-ink"}`}>{rec.rawLetter ?? "—"}</span>

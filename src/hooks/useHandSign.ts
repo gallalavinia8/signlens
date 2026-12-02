@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { estimate, loadHandDetector, type HandResult } from "../lib/handModel";
-import { tipPosition, toFeatures } from "../lib/features";
-import { loadClassifier, onModelChange, predict } from "../lib/classifier";
+import { estimate, loadHandDetector, tipPosition, type HandResult } from "../lib/handModel";
+import { classify, type SignScore, type Vocab } from "../lib/signRecognizer";
 
 export type HandSignState = {
-  /** Letter accepted after it stayed stable (≈8 frames, ≥ 0.8 confidence). */
+  /** Sign (letter or word) accepted after it stayed stable for a few frames above the threshold. */
   letter: string | null;
-  /** Confidence of the current frame's best guess (0–1). */
+  /** Match % of the current best guess (0–1). */
   confidence: number;
-  /** Best guess for the current frame, before smoothing. */
+  /** Best guess for the current frame (smoothed over a few frames). */
   rawLetter: string | null;
+  /** Top matches with their scores, best first. */
+  top: SignScore[];
   handDetected: boolean;
   loading: boolean;
   error: string | null;
-  modelMissing: boolean;
   hand: HandResult | null;
   /** True while recent confidence is below the threshold even though a hand is visible. */
   lowConfidence: boolean;
@@ -24,22 +24,20 @@ type Options = {
   stableFrames?: number;
   minConfidence?: number;
   fps?: number;
-  /** Called once each time a letter is accepted. Repeats need the hand to drop or change first. */
+  /** "letters" = ASL fingerspelling A–Z, "words" = word signs (Hello, Thank You, …). */
+  vocab?: Vocab;
+  /** Called once each time a sign is accepted. Repeats need the hand to drop or change first. */
   onLetter?: (letter: string, confidence: number) => void;
-  /** Called every processed frame with the detected hand (used by the trainer). */
-  onFrame?: (hand: HandResult | null) => void;
-  /** Skip the classifier (trainer page only needs keypoints). */
-  detectOnly?: boolean;
 };
 
 const initial: HandSignState = {
   letter: null,
   confidence: 0,
   rawLetter: null,
+  top: [],
   handDetected: false,
   loading: true,
   error: null,
-  modelMissing: false,
   hand: null,
   lowConfidence: false
 };
@@ -47,7 +45,7 @@ const initial: HandSignState = {
 type TipSample = { t: number; x: number; y: number; size: number };
 
 // --- J / Z: motion letters --------------------------------------------------
-// The static classifier sees the starting hand shape (I for J, an index point for Z).
+// The static recognizer sees the starting hand shape (I for J, an index point for Z).
 // We then look at the fingertip path over the last ~1.2 s to decide if it was traced.
 function pathStats(path: TipSample[]) {
   let travel = 0;
@@ -84,26 +82,23 @@ function detectMotion(base: string, pinky: TipSample[], index: TipSample[]): str
 }
 
 export function useHandSign(video: HTMLVideoElement | null, opts: Options = {}): HandSignState {
-  const { enabled = true, stableFrames = 8, minConfidence = 0.8, fps = 15, detectOnly = false } = opts;
+  const { enabled = true, stableFrames = 6, minConfidence = 0.78, fps = 20, vocab = "letters" } = opts;
   const [state, setState] = useState<HandSignState>(initial);
   const onLetterRef = useRef(opts.onLetter);
-  const onFrameRef = useRef(opts.onFrame);
   onLetterRef.current = opts.onLetter;
-  onFrameRef.current = opts.onFrame;
-  const [modelVersion, setModelVersion] = useState(0);
-
-  useEffect(() => onModelChange(() => setModelVersion((v) => v + 1)), []);
 
   useEffect(() => {
     if (!enabled || !video) {
-      setState((s) => ({ ...s, hand: null, handDetected: false, letter: null, rawLetter: null, confidence: 0 }));
+      setState((s) => ({ ...s, hand: null, handDetected: false, letter: null, rawLetter: null, confidence: 0, top: [] }));
       return;
     }
     let stopped = false;
     let raf = 0;
     let busy = false;
     let last = 0;
-    let hasModel = false;
+    // Exponential smoothing of every sign's score, so the % doesn't flicker frame to frame.
+    const ema = new Map<string, number>();
+    const ALPHA = 0.45;
 
     let streakLetter: string | null = null;
     let streak = 0;
@@ -119,9 +114,8 @@ export function useHandSign(video: HTMLVideoElement | null, opts: Options = {}):
     (async () => {
       try {
         await loadHandDetector();
-        if (!detectOnly) hasModel = !!(await loadClassifier());
         if (stopped) return;
-        setState((s) => ({ ...s, loading: false, modelMissing: !detectOnly && !hasModel }));
+        setState((s) => ({ ...s, loading: false }));
         raf = requestAnimationFrame(tick);
       } catch (e) {
         if (stopped) return;
@@ -129,7 +123,7 @@ export function useHandSign(video: HTMLVideoElement | null, opts: Options = {}):
         setState((s) => ({
           ...s,
           loading: false,
-          error: "Couldn't load the hand-tracking model. Check your internet connection (the model downloads on first use) and reload."
+          error: "Couldn't load MediaPipe hand tracking. Check your internet connection (the model downloads on first use) and reload."
         }));
       }
     })();
@@ -143,7 +137,6 @@ export function useHandSign(video: HTMLVideoElement | null, opts: Options = {}):
     }
 
     function process(hand: HandResult | null) {
-      onFrameRef.current?.(hand);
       const now = performance.now();
       if (!hand) {
         noHand++;
@@ -151,18 +144,23 @@ export function useHandSign(video: HTMLVideoElement | null, opts: Options = {}):
         streakLetter = null;
         pinkyPath.length = 0;
         indexPath.length = 0;
+        ema.clear();
         if (noHand >= 3) released = true;
-        setState((s) => ({ ...s, hand: null, handDetected: false, letter: null, rawLetter: null, confidence: 0, lowConfidence: false }));
+        setState((s) => ({ ...s, hand: null, handDetected: false, letter: null, rawLetter: null, confidence: 0, top: [], lowConfidence: false }));
         return;
       }
       noHand = 0;
-      if (detectOnly || !hasModel) {
-        setState((s) => ({ ...s, hand, handDetected: true }));
-        return;
-      }
 
-      const pred = predict(toFeatures(hand));
-      if (!pred) return;
+      const raw = classify(hand, vocab);
+      const smoothed = raw.scores
+        .map(({ label, score }) => {
+          const prev = ema.get(label);
+          const val = prev === undefined ? score : prev + ALPHA * (score - prev);
+          ema.set(label, val);
+          return { label, score: val };
+        })
+        .sort((a, b) => b.score - a.score);
+      const pred = { letter: smoothed[0].label, confidence: smoothed[0].score };
 
       const w = video!.videoWidth;
       const h = video!.videoHeight;
@@ -174,7 +172,7 @@ export function useHandSign(video: HTMLVideoElement | null, opts: Options = {}):
       let candidate = pred.confidence >= minConfidence ? pred.letter : null;
       let conf = pred.confidence;
 
-      const motion = detectMotion(pred.letter, pinkyPath, indexPath);
+      const motion = vocab === "letters" ? detectMotion(pred.letter, pinkyPath, indexPath) : null;
       if (motion && pred.confidence >= minConfidence * 0.75) {
         candidate = motion;
         conf = Math.max(pred.confidence, minConfidence);
@@ -200,8 +198,9 @@ export function useHandSign(video: HTMLVideoElement | null, opts: Options = {}):
         ...s,
         hand,
         handDetected: true,
-        rawLetter: pred.letter,
+        rawLetter: motion ?? pred.letter,
         confidence: conf,
+        top: smoothed.slice(0, 3),
         letter: stable ?? (s.letter && s.letter === candidate ? s.letter : null),
         lowConfidence: lowFrames >= 5
       }));
@@ -225,7 +224,7 @@ export function useHandSign(video: HTMLVideoElement | null, opts: Options = {}):
       stopped = true;
       cancelAnimationFrame(raf);
     };
-  }, [enabled, video, stableFrames, minConfidence, fps, detectOnly, modelVersion]);
+  }, [enabled, video, stableFrames, minConfidence, fps, vocab]);
 
   return state;
 }

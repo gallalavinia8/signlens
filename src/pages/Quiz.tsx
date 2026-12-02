@@ -275,14 +275,14 @@ function ShowQuestion({ q, header, onDone }: { q: QuizQuestion; header: React.Re
   }, [rec, q.answer, outcome]);
 
   useEffect(() => {
-    if (outcome || rec.loading || rec.modelMissing || !video) return;
+    if (outcome || rec.loading || !video) return;
     if (left <= 0) {
       setOutcome("missed");
       return;
     }
     const t = setTimeout(() => setLeft((l) => l - 1), 1000);
     return () => clearTimeout(t);
-  }, [left, outcome, rec.loading, rec.modelMissing, video]);
+  }, [left, outcome, rec.loading, video]);
 
   useEffect(() => {
     if (!outcome) return;

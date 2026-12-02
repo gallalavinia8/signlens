@@ -11,7 +11,6 @@ export const pct = (c: number) => `${(c * 100).toFixed(1)}%`;
  */
 export function handLabelFor(rec: HandSignState, target?: string): HandLabel {
   if (!rec.handDetected || rec.loading || rec.error) return null;
-  if (rec.modelMissing) return { text: "Hand found · no trained model", tone: "warn" };
   if (!rec.rawLetter) return null;
   const tone = target ? (rec.rawLetter === target ? "match" : "default") : rec.lowConfidence ? "warn" : "default";
   return { text: `${rec.rawLetter}: ${pct(rec.confidence)}`, tone };

@@ -11,7 +11,6 @@ import {
   LogOutIcon,
   MessageSquareIcon,
   MoreHorizontalIcon,
-  BrainCircuitIcon,
   SettingsIcon,
   TrendingUpIcon,
   UserIcon,
@@ -49,7 +48,6 @@ export function AppLayout() {
   const location = useLocation();
   const { settings, initials, logout } = useSettings();
   const user = { name: settings.name || "Guest learner", email: settings.email || "Not signed in" };
-  const showTrainer = settings.devMode || import.meta.env.DEV;
   const doLogout = () => {
     logout();
     navigate("/login");
@@ -115,15 +113,6 @@ export function AppLayout() {
         </nav>
 
         <div className="space-y-1 border-t border-line pt-4">
-          {showTrainer &&
-          <NavLink
-            to="/train"
-            className={`flex h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-            isActivePath(location.pathname, "/train") ? "bg-accent-soft text-ink" : "text-muted hover:text-ink"}`
-            }>
-              <BrainCircuitIcon className="h-[18px] w-[18px]" strokeWidth={1.75} /> Train model
-            </NavLink>
-          }
           <NavLink
             to="/settings"
             aria-current={settingsActive ? "page" : undefined}
@@ -227,7 +216,7 @@ export function AppLayout() {
             transition={{ duration: 0.2, ease }}
             className="fixed inset-x-3 bottom-24 z-50 rounded-3xl border border-line bg-surface p-2 shadow-[0_20px_60px_-12px_rgba(111,0,255,0.6)] lg:hidden">
             
-              {[...moreMobile, { to: "/settings", label: "Settings", short: "Settings", icon: SettingsIcon }, ...(showTrainer ? [{ to: "/train", label: "Train model", short: "Train", icon: BrainCircuitIcon }] : [])].map((n) => {
+              {[...moreMobile, { to: "/settings", label: "Settings", short: "Settings", icon: SettingsIcon }].map((n) => {
               const Icon = n.icon;
               const active = isActivePath(location.pathname, n.to);
               return (

@@ -7,6 +7,7 @@ import { HandSign } from "../components/HandSign";
 import { RecognitionStatus } from "../components/RecognitionStatus";
 import { Button, PageHeader, ProgressBar, Segmented } from "../components/ui";
 import { useHandSign } from "../hooks/useHandSign";
+import { WORDS, WORD_HINTS, type Vocab } from "../lib/signRecognizer";
 import { useSettings } from "../store/settings";
 import { useScreenInit } from "../useScreenInit.js";
 
@@ -18,6 +19,7 @@ export function Translate() {
   const [params] = useSearchParams();
   const { settings } = useSettings();
   const [mode, setMode] = useState<Mode>((params.get("mode") as Mode) ?? screenInit.mode ?? "camera");
+  const [vocab, setVocab] = useState<Vocab>(params.get("vocab") === "words" ? "words" : "letters");
   const [running, setRunning] = useState(false);
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const [text, setText] = useState("");
@@ -28,15 +30,19 @@ export function Translate() {
   const [playIndex, setPlayIndex] = useState(-1);
   const lastAdd = useRef(0);
 
-  const onLetter = useCallback((letter: string) => {
-    const now = performance.now();
-    if (now - lastAdd.current < COOLDOWN_MS) return;
-    lastAdd.current = now;
-    setText((t) => t + letter);
-    setFlash(letter);
-  }, []);
+  const onLetter = useCallback(
+    (sign: string) => {
+      const now = performance.now();
+      if (now - lastAdd.current < COOLDOWN_MS) return;
+      lastAdd.current = now;
+      // Letters build words; word signs are added as whole words.
+      setText((t) => (vocab === "words" ? `${t}${t && !t.endsWith(" ") ? " " : ""}${sign} ` : t + sign));
+      setFlash(sign);
+    },
+    [vocab]
+  );
 
-  const rec = useHandSign(video, { enabled: running && mode === "camera", onLetter });
+  const rec = useHandSign(video, { enabled: running && mode === "camera", onLetter, vocab, stableFrames: vocab === "words" ? 8 : 6 });
 
   useEffect(() => {
     if (!flash) return;
@@ -96,7 +102,7 @@ export function Translate() {
 
   return (
     <div>
-      <PageHeader title={mode === "camera" ? "Sign → Text" : "Text → Sign"} subtitle={mode === "camera" ? "Fingerspell to the camera and SignLens turns it into text." : "Type a word to see it fingerspelled."} />
+      <PageHeader title={mode === "camera" ? "Sign → Text" : "Text → Sign"} subtitle={mode === "camera" ? (vocab === "words" ? "Show a word sign. MediaPipe tracks your hand and SignLens shows the match %." : "Fingerspell to the camera and SignLens turns it into text.") : "Type a word to see it fingerspelled."} />
       <Segmented
         label="Input mode"
         value={mode}
@@ -110,8 +116,17 @@ export function Translate() {
       {mode === "camera" ? (
         <div className="mt-8 grid gap-8 lg:grid-cols-[1.3fr_1fr]">
           <div className="space-y-4">
+            <Segmented
+              label="What to recognise"
+              value={vocab}
+              onChange={setVocab}
+              options={[
+                { value: "letters", label: "Letters (A–Z)" },
+                { value: "words", label: "Words" }
+              ]}
+            />
             <CameraView active={running} onReady={setVideo} hand={rec.hand} handLabel={handLabelFor(rec)} caption={settings.captions ? text.slice(-24) : undefined}>
-              {flash && <span className="absolute right-6 top-14 rounded-xl bg-accent px-4 py-2 text-4xl font-bold text-ink shadow-lg">{flash}</span>}
+              {flash && <span className={`absolute right-6 top-14 rounded-xl bg-accent px-4 py-2 font-bold text-ink shadow-lg ${flash.length > 1 ? "text-2xl" : "text-4xl"}`}>{flash}</span>}
             </CameraView>
             <RecognitionStatus rec={rec} cameraOn={running} />
             <div className="flex flex-wrap gap-3">
@@ -122,7 +137,21 @@ export function Translate() {
                 <SquareIcon className="h-4 w-4" /> Stop
               </Button>
             </div>
-            <p className="text-xs text-subtle">Tip: to repeat a letter (the double L in HELLO), lower your hand or relax it briefly, then sign it again.</p>
+            <p className="text-xs text-subtle">
+              {vocab === "words" ? "Tip: hold each sign still for about half a second. Lower your hand between signs to repeat one." : "Tip: to repeat a letter (the double L in HELLO), lower your hand or relax it briefly, then sign it again."}
+            </p>
+            {vocab === "words" && (
+              <div className="rounded-2xl bg-surface p-4 ring-1 ring-line">
+                <p className="mb-2 text-sm font-medium text-ink">Word signs SignLens knows</p>
+                <ul className="grid gap-1.5 text-sm sm:grid-cols-2">
+                  {WORDS.map((w) => (
+                    <li key={w} className={`rounded-lg px-2 py-1 ${rec.rawLetter === w ? "bg-accent-soft text-ink" : "text-muted"}`}>
+                      <span className="font-medium text-ink">{w}</span> — {WORD_HINTS[w]}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
           <section className="flex flex-col rounded-2xl bg-surface p-6 ring-1 ring-line">
             <p className="text-sm text-muted">Recognized text</p>
@@ -155,6 +184,16 @@ export function Translate() {
                 <span className="font-medium tabular-nums text-ink">{running && rec.handDetected ? `${Math.round(rec.confidence * 100)}%` : "—"}</span>
               </div>
               <ProgressBar value={running && rec.handDetected ? rec.confidence * 100 : 0} />
+              {running && rec.handDetected && rec.top.length > 1 && (
+                <ul className="mt-4 space-y-1 text-sm" aria-label="Closest matches">
+                  {rec.top.map((m) => (
+                    <li key={m.label} className="flex justify-between text-muted">
+                      <span>{m.label}</span>
+                      <span className="tabular-nums">{(m.score * 100).toFixed(1)}%</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </section>
         </div>
