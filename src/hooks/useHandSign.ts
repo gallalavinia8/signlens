@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { estimate, loadHandDetector, tipPosition, type HandResult } from "../lib/handModel";
 import { classify, type SignScore, type Vocab } from "../lib/signRecognizer";
-import { detectMotion, J_WINDOW_MS, Z_WINDOW_MS, type TipSample } from "../lib/motion";
+import { activeTrail, detectMotion, J_WINDOW_MS, Z_WINDOW_MS, type TipSample } from "../lib/motion";
 
 export type HandSignState = {
   /** Sign (letter or word) accepted after it stayed stable for a few frames above the threshold. */
@@ -18,6 +18,8 @@ export type HandSignState = {
   hand: HandResult | null;
   /** True while recent confidence is below the threshold even though a hand is visible. */
   lowConfidence: boolean;
+  /** Fingertip path (video pixels) while a J / Z may be in progress, for drawing on the camera. */
+  trail: { x: number; y: number }[] | null;
 };
 
 type Options = {
@@ -40,11 +42,17 @@ const initial: HandSignState = {
   loading: true,
   error: null,
   hand: null,
-  lowConfidence: false
+  lowConfidence: false,
+  trail: null
 };
 
+function toPixels(points: { x: number; y: number }[] | undefined, w: number, h: number) {
+  return points && points.length > 2 ? points.map((p) => ({ x: p.x * w, y: p.y * h })) : null;
+}
+
 export function useHandSign(video: HTMLVideoElement | null, opts: Options = {}): HandSignState {
-  const { enabled = true, stableFrames = 6, minConfidence = 0.78, fps = 20, vocab = "letters" } = opts;
+  // ~30 fps, 4 steady frames (≈0.15 s) and a 70% bar keep recognition quick.
+  const { enabled = true, stableFrames = 4, minConfidence = 0.7, fps = 30, vocab = "letters" } = opts;
   const [state, setState] = useState<HandSignState>(initial);
   const onLetterRef = useRef(opts.onLetter);
   onLetterRef.current = opts.onLetter;
@@ -60,7 +68,11 @@ export function useHandSign(video: HTMLVideoElement | null, opts: Options = {}):
     let last = 0;
     // Exponential smoothing of every sign's score, so the % doesn't flicker frame to frame.
     const ema = new Map<string, number>();
-    const ALPHA = 0.45;
+    const ALPHA = 0.6;
+    // A detected J / Z stays on screen briefly so pages (and the hold timer) can see it.
+    const MOTION_HOLD_MS = 1500;
+    let motionLetter: string | null = null;
+    let motionUntil = 0;
 
     let streakLetter: string | null = null;
     let streak = 0;
@@ -111,7 +123,7 @@ export function useHandSign(video: HTMLVideoElement | null, opts: Options = {}):
         }
         ema.clear();
         if (noHand >= 3) released = true;
-        setState((s) => ({ ...s, hand: null, handDetected: false, letter: null, rawLetter: null, confidence: 0, top: [], lowConfidence: false }));
+        setState((s) => ({ ...s, hand: null, handDetected: false, letter: null, rawLetter: null, confidence: 0, top: [], lowConfidence: false, trail: null }));
         return;
       }
       noHand = 0;
@@ -137,14 +149,19 @@ export function useHandSign(video: HTMLVideoElement | null, opts: Options = {}):
       let candidate = pred.confidence >= minConfidence ? pred.letter : null;
       let conf = pred.confidence;
 
-      const motion = vocab === "letters" ? detectMotion(pinkyPath, indexPath) : null;
-      if (motion) {
-        candidate = motion;
-        conf = Math.max(pred.confidence, minConfidence);
+      const detected = vocab === "letters" ? detectMotion(pinkyPath, indexPath) : null;
+      if (detected) {
+        motionLetter = detected;
+        motionUntil = now + MOTION_HOLD_MS;
         pinkyPath.length = 0;
         indexPath.length = 0;
+      }
+      const motion = motionLetter && now < motionUntil ? motionLetter : null;
+      if (motion) {
+        candidate = motion;
+        conf = Math.max(pred.confidence, 0.9);
         streakLetter = motion;
-        streak = stableFrames; // motion already spans many frames
+        streak = Math.max(streak + 1, stableFrames); // motion already spans many frames
       } else if (candidate && candidate === streakLetter) streak++;
       else {
         streakLetter = candidate;
@@ -167,7 +184,8 @@ export function useHandSign(video: HTMLVideoElement | null, opts: Options = {}):
         confidence: conf,
         top: smoothed.slice(0, 3),
         letter: stable ?? (s.letter && s.letter === candidate ? s.letter : null),
-        lowConfidence: lowFrames >= 5
+        lowConfidence: lowFrames >= 5,
+        trail: vocab === "letters" && !motion ? toPixels(activeTrail(pinkyPath, indexPath)?.points, w, h) : null
       }));
     }
 

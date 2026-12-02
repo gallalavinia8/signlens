@@ -12,6 +12,8 @@ type CameraViewProps = {
   hand?: HandResult | null;
   /** Optional caption bar at the bottom of the feed. */
   caption?: string;
+  /** Fingertip path (video pixels) to draw while tracing J or Z. */
+  trail?: { x: number; y: number }[] | null;
   /** Label drawn on a box around the hand, e.g. "A: 98.2%". */
   handLabel?: { text: string; tone?: "match" | "default" | "warn" } | null;
   children?: React.ReactNode;
@@ -38,7 +40,7 @@ function describeError(e: unknown): string {
 }
 
 export const CameraView = forwardRef<HTMLVideoElement | null, CameraViewProps>(function CameraView(
-  { active, className = "", onReady, hand, caption, handLabel, children },
+  { active, className = "", onReady, hand, caption, handLabel, trail, children },
   ref
 ) {
   const { settings, update } = useSettings();
@@ -148,6 +150,20 @@ export const CameraView = forwardRef<HTMLVideoElement | null, CameraViewProps>(f
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     if (!hand || state !== "live") return;
     const k = hand.keypoints;
+    if (trail && trail.length > 2) {
+      // J / Z path: older points fade out.
+      const tw = Math.max(4, canvas.width / 110);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (let i = 1; i < trail.length; i++) {
+        ctx.strokeStyle = `rgba(99,217,165,${(0.25 + 0.75 * (i / trail.length)).toFixed(2)})`;
+        ctx.lineWidth = tw;
+        ctx.beginPath();
+        ctx.moveTo(trail[i - 1].x, trail[i - 1].y);
+        ctx.lineTo(trail[i].x, trail[i].y);
+        ctx.stroke();
+      }
+    }
     const lw = Math.max(2, canvas.width / 220);
     ctx.lineCap = "round";
     ctx.strokeStyle = "rgba(233,179,251,0.95)";
@@ -196,7 +212,7 @@ export const CameraView = forwardRef<HTMLVideoElement | null, CameraViewProps>(f
       ctx.fillText(handLabel.text, fs / 2, bh / 2 + 1);
       ctx.restore();
     }
-  }, [hand, state, handLabel?.text, handLabel?.tone]);
+  }, [hand, state, handLabel?.text, handLabel?.tone, trail]);
 
   function switchCamera() {
     if (devices.length < 2) return;

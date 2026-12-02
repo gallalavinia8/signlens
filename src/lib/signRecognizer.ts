@@ -93,6 +93,11 @@ export type HandFeatures = {
   thumbDepth: number;
   /** Thumb tip height minus index tip height along the hand (hand sizes). */
   thumbAboveIndexTip: number;
+  /** Thumb tip height above the knuckle row (hand sizes). K: thumb up between the fingers (>0). V/U: thumb holds ring/pinky down (<0). */
+  thumbAboveKnuckles: number;
+  /** 3D pointing of the index finger: +1 straight down, −1 straight up (works even when pointing at the camera). */
+  indexDown3D: number;
+  handDown3D: number;
   /** Fingertip distances in hand sizes. */
   d: (a: number, b: number) => number;
   /** Angle (deg) between the index and middle fingers. */
@@ -160,6 +165,10 @@ export function measure(hand: HandResult): HandFeatures {
   const thumbAcross = (L4[0] - ix) / (px - ix || 1e-6);
   const thumbDepth = L4[2] - avg(local(6)[2], local(7)[2], local(10)[2], local(11)[2]);
   const thumbAboveIndexTip = L4[1] - local(8)[1];
+  const thumbAboveKnuckles = L4[1] - avg(local(5)[1], local(9)[1]);
+  // World landmarks use camera axes (y grows downward).
+  const indexDown3D = unit(sub(P[8], P[5]))[1];
+  const handDown3D = unit(sub(P[9], W))[1];
   const crossIM = local(8)[0] - local(12)[0] + 0.02; // index tip normally sits on the index side (smaller x)
 
   // Image-space directions (pixel y grows downward).
@@ -190,6 +199,9 @@ export function measure(hand: HandResult): HandFeatures {
     thumbAcross,
     thumbDepth,
     thumbAboveIndexTip,
+    thumbAboveKnuckles,
+    indexDown3D,
+    handDown3D,
     d: dist,
     spreadIM: angleDeg(sub(P[8], P[5]), sub(P[12], P[9])),
     spreadMR: angleDeg(sub(P[12], P[9]), sub(P[16], P[13])),
@@ -222,6 +234,8 @@ const spreadV = (f: HandFeatures) => Math.min(ramp(f.spreadIM, 12, 24), f.ext[2]
 const notCrossed = (f: HandFeatures) => ramp(f.crossIM, 0.05, 0);
 const thumbStraight = (f: HandFeatures) => ramp(f.tipBend[0], 75, 35) * ramp(f.d(4, 6), 0.3, 0.55);
 const thumbIn = (f: HandFeatures) => 1 - f.thumbOut;
+/** Index points down, measured on screen or in 3D (pointing down toward the camera still counts). */
+const pointsDown = (f: HandFeatures) => Math.max(ramp(f.indexUp, 0.1, -0.45), ramp(f.indexDown3D, 0.1, 0.5), 0.9 * ramp(f.handDown3D, 0, 0.5));
 
 export const LETTER_SIGNS: Record<string, Describe> = {
   A: (f) => [...down(f, 1, 2, 3, 4), [ramp(f.thumbAcross, 0.15, -0.1), 2.5], [ramp(f.tipBend[0], 80, 30), 0.7], [ramp(f.d(4, 6), 0.7, 0.35), 0.7]],
@@ -235,19 +249,21 @@ export const LETTER_SIGNS: Record<string, Describe> = {
   G: (f) => [...up(f, 1), [f.ext[1], 1], ...down(f, 2, 3, 4), [ramp(f.indexSide, 0.55, 0.85), 2.5], [ramp(f.d(4, 9), 0.3, 0.6), 1]],
   H: (f) => [...up(f, 1, 2), ...down(f, 3, 4), [together(f), 1], [ramp(f.indexSide, 0.55, 0.85), 2.5]],
   I: (f) => [...up(f, 4), [f.ext[4], 1.5], ...down(f, 1, 2, 3), [thumbIn(f), 1]],
-  K: (f) => [...up(f, 1, 2), ...down(f, 3, 4), [spreadV(f), 1], [ramp(f.d(4, 10), 0.45, 0.18), 2.5], [ramp(f.indexUp, 0.2, 0.6), 1]],
+  // K: index up, middle out (often leaning toward the camera), thumb tip raised between them.
+  K: (f) => [...up(f, 1), [f.ext[1], 1], [Math.max(f.ext[2], 0.8 * f.bent[2]), 1.1], ...down(f, 3, 4), [Math.max(ramp(f.d(4, 10), 0.55, 0.25), ramp(f.d(4, 6), 0.5, 0.25)), 2], [ramp(f.thumbAboveKnuckles, -0.05, 0.15), 2.5], [ramp(f.indexUp, 0.1, 0.5), 0.7]],
   L: (f) => [...up(f, 1), [f.ext[1], 1], ...down(f, 2, 3, 4), [f.thumbOut, 2], [band(f.thumbIndexAngle, 30, 50, 120, 145), 1.5], [ramp(f.indexUp, 0.3, 0.7), 1]],
   M: (f) => [...down(f, 1, 2, 3, 4), [band(f.thumbAcross, 0.55, 0.7, 1.1, 1.3), 2.5], [ramp(f.thumbDepth, 0.08, -0.02), 1.5]],
   N: (f) => [...down(f, 1, 2, 3, 4), [band(f.thumbAcross, 0.25, 0.4, 0.62, 0.75), 2.5], [ramp(f.thumbDepth, 0.08, -0.02), 1.5]],
   // O: curved fingers whose tips meet the thumb tip in front of the index.
   O: (f) => [...curled(f, 1, 2, 3, 4), [ramp(f.d(4, 8), 0.35, 0.12), 3], [ramp(f.d(4, 12), 0.55, 0.25), 1.5], [ramp(f.thumbAcross, 0.6, 0.3), 1]],
-  P: (f) => [...up(f, 1), [Math.max(f.ext[2], f.bent[2]), 1], ...down(f, 3, 4), [ramp(f.indexUp, 0, -0.5), 2.5], [ramp(f.d(4, 10), 0.5, 0.2), 1]],
-  Q: (f) => [...up(f, 1), [f.ext[1], 1], ...down(f, 2, 3, 4), [ramp(f.indexUp, -0.1, -0.6), 2.5], [ramp(f.d(4, 9), 0.3, 0.55), 1]],
+  P: (f) => [...up(f, 1), [Math.max(f.ext[2], f.bent[2]), 1], ...down(f, 3, 4), [pointsDown(f), 2.5], [ramp(f.d(4, 10), 0.55, 0.25), 1]],
+  // Q: a G hand turned to point down — index and thumb both point at the floor.
+  Q: (f) => [...up(f, 1), [f.ext[1], 0.6], ...down(f, 2, 3, 4), [pointsDown(f), 3], [ramp(f.d(4, 8), 0.2, 0.45), 0.8], [Math.max(f.thumbOut, ramp(f.thumbUp, 0, -0.5)), 1]],
   R: (f) => [...up(f, 1, 2), ...down(f, 3, 4), [ramp(f.crossIM, 0.0, 0.08), 3], [ramp(f.indexUp, 0.2, 0.6), 0.5]],
   S: (f) => [...down(f, 1, 2, 3, 4), [band(f.thumbAcross, 0.05, 0.2, 0.7, 0.85), 1.5], [ramp(f.thumbDepth, -0.02, 0.1), 2.5], [ramp(f.thumbAboveIndexTip, -0.05, 0.05), 1]],
   T: (f) => [...down(f, 1, 2, 3, 4), [band(f.thumbAcross, -0.1, 0.05, 0.3, 0.42), 2.5], [ramp(f.thumbDepth, 0.08, -0.02), 1.5]],
-  U: (f) => [...up(f, 1, 2), ...down(f, 3, 4), [together(f), 2], [notCrossed(f), 1], [ramp(f.indexUp, 0.3, 0.7), 1.5]],
-  V: (f) => [...up(f, 1, 2), ...down(f, 3, 4), [spreadV(f), 2.5], [notCrossed(f), 1], [ramp(f.d(4, 10), 0.2, 0.45), 1], [ramp(f.indexUp, 0.3, 0.7), 1]],
+  U: (f) => [...up(f, 1, 2), ...down(f, 3, 4), [together(f), 2], [notCrossed(f), 1], [ramp(f.indexUp, 0.3, 0.7), 1.5], [ramp(f.thumbAboveKnuckles, 0.15, 0), 1]],
+  V: (f) => [...up(f, 1, 2), ...down(f, 3, 4), [spreadV(f), 2.5], [notCrossed(f), 1], [ramp(f.d(4, 10), 0.2, 0.45), 1], [ramp(f.thumbAboveKnuckles, 0.15, 0), 1.5], [ramp(f.indexUp, 0.3, 0.7), 1]],
   W: (f) => [...up(f, 1, 2, 3), [f.fold[4], 2], [thumbIn(f), 1]],
   X: (f) => [[ramp(f.mcpBend[1], 70, 35) * ramp(f.tipBend[1], 60, 120), 3], ...down(f, 2, 3, 4)],
   Y: (f) => [[f.thumbOut, 2], ...up(f, 4), [f.ext[4], 1.4], ...down(f, 1, 2, 3)]

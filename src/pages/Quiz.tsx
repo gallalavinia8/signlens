@@ -293,7 +293,7 @@ function ShowQuestion({ q, header, onDone }: { q: QuizQuestion; header: React.Re
   return (
     <div className="grid gap-8 lg:grid-cols-[1.4fr_1fr]">
       <div className="space-y-4">
-        <CameraView active={cameraOn} onReady={setVideo} hand={rec.hand} handLabel={handLabelFor(rec)} />
+        <CameraView active={cameraOn} onReady={setVideo} hand={rec.hand} trail={rec.trail} handLabel={handLabelFor(rec)} />
         <RecognitionStatus rec={rec} cameraOn={cameraOn} />
         {!cameraOn && <Button onClick={() => setCameraOn(true)}>Start camera</Button>}
       </div>

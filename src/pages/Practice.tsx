@@ -12,7 +12,9 @@ import { handLabelFor, pct } from "../lib/handLabel";
 import { WORDS, WORD_HINTS } from "../lib/signRecognizer";
 import { useProgress } from "../store/progress";
 
-const HOLD_MS = 1000;
+const HOLD_MS = 600;
+/** J and Z are already a full motion, so they count as soon as the motion is recognised. */
+const MOTION_HOLD_MS = 150;
 type Result = { letter: string; accuracy: number } | null;
 
 export function Practice() {
@@ -31,7 +33,7 @@ export function Practice() {
   const [result, setResult] = useState<Result>(null);
   const [hold, setHold] = useState(0);
   const { addAttempt, addSession } = useProgress();
-  const rec = useHandSign(video, { enabled: cameraOn && !result, vocab: wordSign ? "words" : "letters", stableFrames: wordSign ? 8 : 6 });
+  const rec = useHandSign(video, { enabled: cameraOn && !result, vocab: wordSign ? "words" : "letters", stableFrames: wordSign ? 6 : 4 });
 
   const holdRef = useRef<{ start: number | null; confs: number[]; best: number; sessionLogged: boolean }>({ start: null, confs: [], best: 0, sessionLogged: false });
 
@@ -67,8 +69,9 @@ export function Practice() {
       }
       h.confs.push(rec.confidence);
       const elapsed = now - h.start;
-      setHold(Math.min(1, elapsed / HOLD_MS));
-      if (elapsed >= HOLD_MS) {
+      const need = target === "J" || target === "Z" ? MOTION_HOLD_MS : HOLD_MS;
+      setHold(Math.min(1, elapsed / need));
+      if (elapsed >= need) {
         const accuracy = Math.round((h.confs.reduce((s, c) => s + c, 0) / h.confs.length) * 100);
         setResult({ letter: target, accuracy });
         save(target, accuracy);
@@ -128,7 +131,7 @@ export function Practice() {
 
       <div className="grid gap-8 lg:grid-cols-[1.5fr_1fr]">
         <div className="space-y-4">
-          <CameraView active={cameraOn} onReady={setVideo} hand={rec.hand} handLabel={result ? null : handLabelFor(rec, target)}>
+          <CameraView active={cameraOn} onReady={setVideo} hand={rec.hand} trail={target === "J" || target === "Z" ? rec.trail : null} handLabel={result ? null : handLabelFor(rec, target)}>
             {hold > 0 && (
               <div className="absolute inset-x-6 bottom-6">
                 <ProgressBar value={hold * 100} tone="success" className="h-2" />
@@ -194,6 +197,14 @@ export function Practice() {
             {!wordSign && <HandSign letter={target} className="h-32 w-28 rounded-xl bg-canvas" />}
           </div>
           <p className="mt-2 text-sm text-muted">{info.handPosition.join(" ")}</p>
+          {(target === "J" || target === "Z") && (
+            <p className="mt-2 rounded-lg bg-accent-soft p-3 text-sm text-ink">
+              {target === "J"
+                ? "Motion letter: hold the I hand for a moment, then sweep your pinky down and hook it toward you, like writing a J. Takes about 1 second."
+                : "Motion letter: point your index finger, then draw a Z in the air: across, diagonally back down, and across again. Takes about 1–2 seconds."}{" "}
+              The green line shows the path you're drawing.
+            </p>
+          )}
 
           <div className="mt-6 flex-1 border-t border-line pt-6" aria-live="polite">
             <p className="text-sm text-muted">Detected sign</p>

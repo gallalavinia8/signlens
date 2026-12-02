@@ -42,7 +42,7 @@ export function Translate() {
     [vocab]
   );
 
-  const rec = useHandSign(video, { enabled: running && mode === "camera", onLetter, vocab, stableFrames: vocab === "words" ? 8 : 6 });
+  const rec = useHandSign(video, { enabled: running && mode === "camera", onLetter, vocab, stableFrames: vocab === "words" ? 6 : 4 });
 
   useEffect(() => {
     if (!flash) return;
@@ -125,7 +125,7 @@ export function Translate() {
                 { value: "words", label: "Words" }
               ]}
             />
-            <CameraView active={running} onReady={setVideo} hand={rec.hand} handLabel={handLabelFor(rec)} caption={settings.captions ? text.slice(-24) : undefined}>
+            <CameraView active={running} onReady={setVideo} hand={rec.hand} trail={rec.trail} handLabel={handLabelFor(rec)} caption={settings.captions ? text.slice(-24) : undefined}>
               {flash && <span className={`absolute right-6 top-14 rounded-xl bg-accent px-4 py-2 font-bold text-ink shadow-lg ${flash.length > 1 ? "text-2xl" : "text-4xl"}`}>{flash}</span>}
             </CameraView>
             <RecognitionStatus rec={rec} cameraOn={running} />
