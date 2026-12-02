@@ -9,6 +9,7 @@ import { Button, PageHeader, ProgressBar } from "../components/ui";
 import { alphabet } from "../data/alphabet";
 import { useHandSign } from "../hooks/useHandSign";
 import { handLabelFor, pct } from "../lib/handLabel";
+import { WORDS, WORD_HINTS } from "../lib/signRecognizer";
 import { useProgress } from "../store/progress";
 
 const HOLD_MS = 1000;
@@ -18,15 +19,19 @@ export function Practice() {
   const [params, setParams] = useSearchParams();
   const word = (params.get("word") ?? "").toUpperCase().replace(/[^A-Z]/g, "");
   const [wordPos, setWordPos] = useState(0);
-  const target = word ? word[Math.min(wordPos, word.length - 1)] : (params.get("letter") ?? "A").toUpperCase();
-  const info = alphabet.find((l) => l.letter === target) ?? alphabet[0];
+  // Word signs (Hello, I Love You, …) use ?sign=…; letters use ?letter=….
+  const signParam = params.get("sign");
+  const wordSign = !word && signParam && (WORDS as readonly string[]).includes(signParam) ? (signParam as (typeof WORDS)[number]) : null;
+  const target = word ? word[Math.min(wordPos, word.length - 1)] : wordSign ?? (params.get("letter") ?? "A").toUpperCase();
+  const letterInfo = alphabet.find((l) => l.letter === target) ?? alphabet[0];
+  const info = wordSign ? { handPosition: [WORD_HINTS[wordSign]] } : letterInfo;
 
   const [cameraOn, setCameraOn] = useState(false);
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const [result, setResult] = useState<Result>(null);
   const [hold, setHold] = useState(0);
   const { addAttempt, addSession } = useProgress();
-  const rec = useHandSign(video, { enabled: cameraOn && !result });
+  const rec = useHandSign(video, { enabled: cameraOn && !result, vocab: wordSign ? "words" : "letters", stableFrames: wordSign ? 8 : 6 });
 
   const holdRef = useRef<{ start: number | null; confs: number[]; best: number; sessionLogged: boolean }>({ start: null, confs: [], best: 0, sessionLogged: false });
 
@@ -96,9 +101,14 @@ export function Practice() {
 
   const setTarget = (l: string) => {
     logMiss();
-    setParams({ letter: l });
+    setParams((WORDS as readonly string[]).includes(l) ? { sign: l } : { letter: l });
   };
   const nextLetter = () => {
+    if (wordSign) {
+      const i = WORDS.indexOf(wordSign);
+      setTarget(WORDS[(i + 1) % WORDS.length]);
+      return;
+    }
     const i = alphabet.findIndex((l) => l.letter === target);
     setTarget(alphabet[(i + 1) % alphabet.length].letter);
   };
@@ -131,7 +141,7 @@ export function Practice() {
             {!word && (
               <div className="flex-1">
                 <label htmlFor="letter" className="mb-1.5 block text-sm font-medium text-ink">
-                  Letter
+                  Letter or sign
                 </label>
                 <div className="relative max-w-[200px]">
                   <select
@@ -140,9 +150,16 @@ export function Practice() {
                     onChange={(e) => setTarget(e.target.value)}
                     className="h-10 w-full appearance-none rounded-lg border border-line bg-surface px-3 text-sm text-ink focus:border-accent focus:outline-none"
                   >
-                    {alphabet.map((l) => (
-                      <option key={l.letter}>{l.letter}</option>
-                    ))}
+                    <optgroup label="Letters (A–Z)">
+                      {alphabet.map((l) => (
+                        <option key={l.letter}>{l.letter}</option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Word signs">
+                      {WORDS.map((w) => (
+                        <option key={w}>{w}</option>
+                      ))}
+                    </optgroup>
                   </select>
                   <ChevronDownIcon className="pointer-events-none absolute right-3 top-3 h-4 w-4 text-muted" />
                 </div>
@@ -171,10 +188,10 @@ export function Practice() {
         <aside className="flex flex-col rounded-2xl bg-surface p-6 ring-1 ring-line">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <p className="text-sm text-muted">Target letter</p>
-              <p className="mt-1 text-7xl font-semibold tracking-tight text-ink">{target}</p>
+              <p className="text-sm text-muted">{wordSign ? "Target sign" : "Target letter"}</p>
+              <p className={`mt-1 font-semibold tracking-tight text-ink ${wordSign ? "text-4xl" : "text-7xl"}`}>{target}</p>
             </div>
-            <HandSign letter={target} className="h-32 w-28 rounded-xl bg-canvas" />
+            {!wordSign && <HandSign letter={target} className="h-32 w-28 rounded-xl bg-canvas" />}
           </div>
           <p className="mt-2 text-sm text-muted">{info.handPosition.join(" ")}</p>
 
@@ -184,7 +201,7 @@ export function Practice() {
               {result ? (
                 <motion.div key="res" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
                   <div className="mt-1 flex items-center justify-between">
-                    <span className="text-4xl font-semibold text-ink">{result.letter}</span>
+                    <span className={`font-semibold text-ink ${result.letter.length > 1 ? "text-2xl" : "text-4xl"}`}>{result.letter}</span>
                     <CheckCircle2Icon className="h-6 w-6 text-success" />
                   </div>
                   <div className="mb-2 mt-6 flex justify-between text-sm">
@@ -199,7 +216,7 @@ export function Practice() {
                   {cameraOn && rec.handDetected ? (
                     <>
                       <div className="mt-1 flex items-center justify-between">
-                        <span className={`text-4xl font-semibold ${rec.rawLetter === target ? "text-success" : "text-ink"}`}>{rec.rawLetter ?? "—"}</span>
+                        <span className={`font-semibold ${(rec.rawLetter ?? "").length > 1 ? "text-2xl" : "text-4xl"} ${rec.rawLetter === target ? "text-success" : "text-ink"}`}>{rec.rawLetter ?? "—"}</span>
                         {wrong && <XCircleIcon className="h-6 w-6 text-danger" />}
                       </div>
                       <div className="mb-2 mt-6 flex justify-between text-sm">
@@ -235,7 +252,7 @@ export function Practice() {
             {word ? (
               <Button onClick={() => (wordDone ? setParams({}) : setWordPos((p) => Math.min(word.length - 1, p + 1)))}>{wordDone ? "Done" : "Skip letter"}</Button>
             ) : (
-              <Button onClick={nextLetter}>Next letter</Button>
+              <Button onClick={nextLetter}>{wordSign ? "Next sign" : "Next letter"}</Button>
             )}
           </div>
         </aside>

@@ -13,7 +13,13 @@ import type { HandResult, Point } from "./handModel";
 
 export type Vocab = "letters" | "words";
 export type SignScore = { label: string; score: number };
-export type Classification = { label: string; confidence: number; scores: SignScore[] };
+export type Classification = {
+  label: string;
+  confidence: number;
+  scores: SignScore[];
+  /** Hand-shape hints for the J / Z motion letters (0..1). */
+  shape: { pinkyOnly: number; indexOnly: number };
+};
 
 export const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 export const MOTION_LETTERS = ["J", "Z"];
@@ -170,16 +176,16 @@ export function measure(hand: HandResult): HandFeatures {
   const palmFacing = hand.keypoints3D ? -palm[2] : 0;
 
   // Thumb is "out" when its tip is well away from the index knuckle and the thumb is fairly straight.
-  const thumbExtended = ramp(dist(4, 5), 0.4, 0.62) * ramp(tipBend[0], 75, 35);
+  const thumbExtended = ramp(dist(4, 5), 0.38, 0.58) * ramp(tipBend[0], 75, 35);
 
   return {
     curl,
     mcpBend,
     tipBend,
-    ext: curl.map((c, f) => (f === 0 ? thumbExtended : ramp(c, 110, 45))),
+    ext: curl.map((c, f) => (f === 0 ? thumbExtended : ramp(c, 115, 50))),
     // Folded into the palm: bent a lot overall AND at the knuckle (a hooked X finger is not folded).
     fold: curl.map((c, f) => (f === 0 ? 1 - thumbExtended : ramp(c, 120, 185) * ramp(mcpBend[f], 25, 55))),
-    bent: curl.map((c) => band(c, 40, 80, 155, 200)),
+    bent: curl.map((c) => band(c, 45, 80, 165, 210)),
     thumbOut: thumbExtended,
     thumbAcross,
     thumbDepth,
@@ -199,61 +205,70 @@ export function measure(hand: HandResult): HandFeatures {
 
 // ---------------------------------------------------------------------------
 // Sign descriptions: [condition 0..1, weight]
+// Each finger is checked on its own (not averaged), so one wrong finger pulls the match down hard.
 
 type Rule = [number, number];
 type Describe = (f: HandFeatures) => Rule[];
 
-const fist = (f: HandFeatures) => avg(f.fold[1], f.fold[2], f.fold[3], f.fold[4]);
-const allExt = (f: HandFeatures) => avg(f.ext[1], f.ext[2], f.ext[3], f.ext[4]);
+const up = (f: HandFeatures, ...i: number[]): Rule[] => i.map((k) => [f.ext[k], 1.1]);
+const down = (f: HandFeatures, ...i: number[]): Rule[] => i.map((k) => [f.fold[k], 0.9]);
+/** Curled at all: folded into the palm or bent/hooked (E, O, C fingers). */
+const curled = (f: HandFeatures, ...i: number[]): Rule[] => i.map((k) => [Math.max(f.fold[k], f.bent[k]), 0.9]);
+const curved = (f: HandFeatures, ...i: number[]): Rule[] => i.map((k) => [f.bent[k], 0.9]);
+
 // Spread only means something when both fingers are actually up.
 const together = (f: HandFeatures) => Math.min(ramp(f.spreadIM, 22, 9), f.ext[2]);
 const spreadV = (f: HandFeatures) => Math.min(ramp(f.spreadIM, 12, 24), f.ext[2]);
-const thumbStraight = (f: HandFeatures) => ramp(f.tipBend[0], 75, 35) * ramp(f.d(4, 6), 0.3, 0.55);
 const notCrossed = (f: HandFeatures) => ramp(f.crossIM, 0.05, 0);
+const thumbStraight = (f: HandFeatures) => ramp(f.tipBend[0], 75, 35) * ramp(f.d(4, 6), 0.3, 0.55);
+const thumbIn = (f: HandFeatures) => 1 - f.thumbOut;
 
 export const LETTER_SIGNS: Record<string, Describe> = {
-  A: (f) => [[fist(f), 3], [ramp(f.thumbAcross, 0.15, -0.1), 2.5], [ramp(f.tipBend[0], 80, 30), 1], [ramp(f.d(4, 6), 0.7, 0.35), 1]],
-  B: (f) => [[allExt(f), 3], [together(f), 1], [ramp(f.d(4, 13), 0.75, 0.4), 2], [ramp(f.handUp, 0.3, 0.7), 0.5]],
-  C: (f) => [[avg(f.bent[1], f.bent[2], f.bent[3], f.bent[4]), 3], [band(f.d(4, 8), 0.2, 0.35, 0.9, 1.2), 2], [1 - fist(f), 1], [ramp(f.d(4, 13), 0.4, 0.7), 1]],
-  D: (f) => [[f.ext[1], 2.5], [avg(Math.max(f.fold[2], f.bent[2]), Math.max(f.fold[3], f.bent[3]), Math.max(f.fold[4], f.bent[4])), 2], [ramp(f.d(4, 12), 0.45, 0.18), 2.5], [ramp(f.indexUp, 0.3, 0.7), 0.5]],
-  E: (f) => [[avg(f.fold[1], f.fold[2], f.fold[3], f.fold[4]), 1.5], [ramp(-f.thumbAboveIndexTip, -0.02, 0.12), 2.5], [band(f.thumbAcross, 0.05, 0.3, 0.9, 1.15), 1.5], [ramp(f.thumbDepth, 0.1, -0.02), 1]],
-  F: (f) => [[avg(f.ext[2], f.ext[3], f.ext[4]), 2.5], [ramp(f.d(4, 8), 0.35, 0.12), 3], [1 - f.ext[1], 1]],
-  G: (f) => [[f.ext[1], 2], [avg(f.fold[2], f.fold[3], f.fold[4]), 2], [ramp(f.indexSide, 0.55, 0.85), 2.5], [ramp(f.d(4, 9), 0.3, 0.6), 1], [ramp(f.indexUp, -0.6, -0.2), 0.5]],
-  H: (f) => [[avg(f.ext[1], f.ext[2]), 2], [avg(f.fold[3], f.fold[4]), 2], [together(f), 1], [ramp(f.indexSide, 0.55, 0.85), 2.5]],
-  I: (f) => [[f.ext[4], 3], [avg(f.fold[1], f.fold[2], f.fold[3]), 2.5], [1 - f.thumbOut, 1]],
-  K: (f) => [[avg(f.ext[1], f.ext[2]), 2], [avg(f.fold[3], f.fold[4]), 2], [spreadV(f), 1], [ramp(f.d(4, 10), 0.45, 0.18), 2.5], [ramp(f.indexUp, 0.2, 0.6), 1]],
-  L: (f) => [[f.ext[1], 2], [avg(f.fold[2], f.fold[3], f.fold[4]), 2], [f.thumbOut, 2], [band(f.thumbIndexAngle, 45, 65, 115, 140), 1.5], [ramp(f.indexUp, 0.3, 0.7), 1]],
-  M: (f) => [[fist(f), 3], [band(f.thumbAcross, 0.55, 0.7, 1.1, 1.3), 2.5], [ramp(f.thumbDepth, 0.08, -0.02), 1.5]],
-  N: (f) => [[fist(f), 3], [band(f.thumbAcross, 0.25, 0.4, 0.62, 0.75), 2.5], [ramp(f.thumbDepth, 0.08, -0.02), 1.5]],
-  O: (f) => [[avg(f.bent[1], f.bent[2], f.bent[3], f.bent[4]), 2], [ramp(f.d(4, 8), 0.35, 0.12), 3], [ramp(f.d(4, 12), 0.55, 0.25), 1.5]],
-  P: (f) => [[avg(f.ext[1], Math.max(f.ext[2], f.bent[2])), 2], [avg(f.fold[3], f.fold[4]), 2], [ramp(f.indexUp, 0, -0.5), 2.5], [ramp(f.d(4, 10), 0.5, 0.2), 1]],
-  Q: (f) => [[f.ext[1], 2], [avg(f.fold[2], f.fold[3], f.fold[4]), 2], [ramp(f.indexUp, -0.1, -0.6), 2.5], [ramp(f.d(4, 9), 0.3, 0.55), 1]],
-  R: (f) => [[avg(f.ext[1], f.ext[2]), 2], [avg(f.fold[3], f.fold[4]), 2], [ramp(f.crossIM, 0.0, 0.08), 3], [ramp(f.indexUp, 0.2, 0.6), 0.5]],
-  S: (f) => [[fist(f), 3], [band(f.thumbAcross, 0.05, 0.2, 0.7, 0.85), 1.5], [ramp(f.thumbDepth, -0.02, 0.1), 2.5], [ramp(f.thumbAboveIndexTip, -0.05, 0.05), 1]],
-  T: (f) => [[fist(f), 3], [band(f.thumbAcross, -0.1, 0.05, 0.3, 0.42), 2.5], [ramp(f.thumbDepth, 0.08, -0.02), 1.5]],
-  U: (f) => [[avg(f.ext[1], f.ext[2]), 2], [avg(f.fold[3], f.fold[4]), 2], [together(f), 2], [notCrossed(f), 1], [ramp(f.indexUp, 0.3, 0.7), 1.5]],
-  V: (f) => [[avg(f.ext[1], f.ext[2]), 2], [avg(f.fold[3], f.fold[4]), 2], [spreadV(f), 2.5], [ramp(f.d(4, 10), 0.2, 0.45), 1], [ramp(f.indexUp, 0.3, 0.7), 1]],
-  W: (f) => [[avg(f.ext[1], f.ext[2], f.ext[3]), 3], [f.fold[4], 2], [1 - f.thumbOut, 1]],
-  X: (f) => [[ramp(f.mcpBend[1], 70, 35) * ramp(f.tipBend[1], 60, 120), 3], [avg(f.fold[2], f.fold[3], f.fold[4]), 2]],
-  Y: (f) => [[f.thumbOut, 2], [f.ext[4], 2.5], [avg(f.fold[1], f.fold[2], f.fold[3]), 2.5]]
+  A: (f) => [...down(f, 1, 2, 3, 4), [ramp(f.thumbAcross, 0.15, -0.1), 2.5], [ramp(f.tipBend[0], 80, 30), 0.7], [ramp(f.d(4, 6), 0.7, 0.35), 0.7]],
+  B: (f) => [...up(f, 1, 2, 3, 4), [together(f), 1], [ramp(f.d(4, 13), 0.75, 0.4), 2], [ramp(f.handUp, 0.3, 0.7), 0.5]],
+  // C: curved fingers with a clear gap to the thumb, thumb on the index side (not tucked).
+  C: (f) => [...curved(f, 1, 2, 3, 4), [band(f.d(4, 8), 0.3, 0.45, 0.95, 1.25), 2.5], [ramp(f.thumbAcross, 0.3, 0.05), 2]],
+  D: (f) => [...up(f, 1), [f.ext[1], 1], ...curled(f, 2, 3, 4), [ramp(f.d(4, 12), 0.5, 0.2), 2.5], [ramp(f.indexUp, 0.3, 0.7), 0.5]],
+  // E: all four fingertips bent down over a thumb tucked across the palm.
+  E: (f) => [...curled(f, 1, 2, 3, 4), [band(f.thumbAcross, 0.2, 0.4, 1.0, 1.2), 2], [ramp(-f.thumbAboveIndexTip, -0.05, 0.08), 1.5], [thumbIn(f), 1], [ramp(f.d(4, 12), 0.65, 0.35), 1]],
+  F: (f) => [...up(f, 2, 3, 4), [ramp(f.d(4, 8), 0.35, 0.12), 3], [1 - f.ext[1], 1]],
+  G: (f) => [...up(f, 1), [f.ext[1], 1], ...down(f, 2, 3, 4), [ramp(f.indexSide, 0.55, 0.85), 2.5], [ramp(f.d(4, 9), 0.3, 0.6), 1]],
+  H: (f) => [...up(f, 1, 2), ...down(f, 3, 4), [together(f), 1], [ramp(f.indexSide, 0.55, 0.85), 2.5]],
+  I: (f) => [...up(f, 4), [f.ext[4], 1.5], ...down(f, 1, 2, 3), [thumbIn(f), 1]],
+  K: (f) => [...up(f, 1, 2), ...down(f, 3, 4), [spreadV(f), 1], [ramp(f.d(4, 10), 0.45, 0.18), 2.5], [ramp(f.indexUp, 0.2, 0.6), 1]],
+  L: (f) => [...up(f, 1), [f.ext[1], 1], ...down(f, 2, 3, 4), [f.thumbOut, 2], [band(f.thumbIndexAngle, 30, 50, 120, 145), 1.5], [ramp(f.indexUp, 0.3, 0.7), 1]],
+  M: (f) => [...down(f, 1, 2, 3, 4), [band(f.thumbAcross, 0.55, 0.7, 1.1, 1.3), 2.5], [ramp(f.thumbDepth, 0.08, -0.02), 1.5]],
+  N: (f) => [...down(f, 1, 2, 3, 4), [band(f.thumbAcross, 0.25, 0.4, 0.62, 0.75), 2.5], [ramp(f.thumbDepth, 0.08, -0.02), 1.5]],
+  // O: curved fingers whose tips meet the thumb tip in front of the index.
+  O: (f) => [...curled(f, 1, 2, 3, 4), [ramp(f.d(4, 8), 0.35, 0.12), 3], [ramp(f.d(4, 12), 0.55, 0.25), 1.5], [ramp(f.thumbAcross, 0.6, 0.3), 1]],
+  P: (f) => [...up(f, 1), [Math.max(f.ext[2], f.bent[2]), 1], ...down(f, 3, 4), [ramp(f.indexUp, 0, -0.5), 2.5], [ramp(f.d(4, 10), 0.5, 0.2), 1]],
+  Q: (f) => [...up(f, 1), [f.ext[1], 1], ...down(f, 2, 3, 4), [ramp(f.indexUp, -0.1, -0.6), 2.5], [ramp(f.d(4, 9), 0.3, 0.55), 1]],
+  R: (f) => [...up(f, 1, 2), ...down(f, 3, 4), [ramp(f.crossIM, 0.0, 0.08), 3], [ramp(f.indexUp, 0.2, 0.6), 0.5]],
+  S: (f) => [...down(f, 1, 2, 3, 4), [band(f.thumbAcross, 0.05, 0.2, 0.7, 0.85), 1.5], [ramp(f.thumbDepth, -0.02, 0.1), 2.5], [ramp(f.thumbAboveIndexTip, -0.05, 0.05), 1]],
+  T: (f) => [...down(f, 1, 2, 3, 4), [band(f.thumbAcross, -0.1, 0.05, 0.3, 0.42), 2.5], [ramp(f.thumbDepth, 0.08, -0.02), 1.5]],
+  U: (f) => [...up(f, 1, 2), ...down(f, 3, 4), [together(f), 2], [notCrossed(f), 1], [ramp(f.indexUp, 0.3, 0.7), 1.5]],
+  V: (f) => [...up(f, 1, 2), ...down(f, 3, 4), [spreadV(f), 2.5], [notCrossed(f), 1], [ramp(f.d(4, 10), 0.2, 0.45), 1], [ramp(f.indexUp, 0.3, 0.7), 1]],
+  W: (f) => [...up(f, 1, 2, 3), [f.fold[4], 2], [thumbIn(f), 1]],
+  X: (f) => [[ramp(f.mcpBend[1], 70, 35) * ramp(f.tipBend[1], 60, 120), 3], ...down(f, 2, 3, 4)],
+  Y: (f) => [[f.thumbOut, 2], ...up(f, 4), [f.ext[4], 1.4], ...down(f, 1, 2, 3)]
 };
 
 export const WORD_SIGNS: Record<(typeof WORDS)[number], Describe> = {
-  Hello: (f) => [[allExt(f), 3], [f.thumbOut, 1], [ramp(f.handUp, 0.55, 0.9), 2], [ramp(f.palmFacing, -0.1, 0.4), 1]],
+  Hello: (f) => [...up(f, 1, 2, 3, 4), [f.thumbOut, 1], [ramp(f.handUp, 0.55, 0.9), 2], [ramp(f.palmFacing, -0.1, 0.4), 1]],
   "Thank You": (f) => [
-    [allExt(f), 3],
+    ...up(f, 1, 2, 3, 4),
     [together(f), 1],
     // Tilted forward from the chin, or back of the hand toward the camera.
     [Math.max(band(f.handUp, -0.2, 0.15, 0.6, 0.85), ramp(f.palmFacing, 0, -0.5)), 2.5]
   ],
-  "I Love You": (f) => [[f.thumbOut, 2], [f.ext[1], 2], [f.ext[4], 2], [avg(f.fold[2], f.fold[3]), 2.5]],
-  Peace: (f) => [[avg(f.ext[1], f.ext[2]), 2], [avg(f.fold[3], f.fold[4]), 2], [spreadV(f), 2.5], [ramp(f.indexUp, 0.2, 0.6), 1]],
-  Good: (f) => [[fist(f), 2.5], [thumbStraight(f), 1.5], [ramp(f.thumbUp, 0.4, 0.85), 3]],
-  Bad: (f) => [[fist(f), 2.5], [thumbStraight(f), 1.5], [ramp(f.thumbUp, -0.4, -0.85), 3]],
-  Yes: (f) => [[fist(f), 3], [1 - f.thumbOut, 1.5], [ramp(f.thumbDepth, -0.02, 0.1), 1.5], [ramp(Math.abs(f.thumbUp), 0.85, 0.5), 1.5]],
-  No: (f) => [[ramp(f.d(4, 8), 0.35, 0.15), 2.5], [ramp(f.d(4, 12), 0.4, 0.18), 2.5], [avg(f.fold[3], f.fold[4]), 2]],
-  OK: (f) => [[avg(f.ext[2], f.ext[3], f.ext[4]), 2.5], [ramp(f.d(4, 8), 0.35, 0.12), 3], [1 - f.ext[1], 1]],
-  "Call Me": (f) => [[f.thumbOut, 2], [f.ext[4], 2.5], [avg(f.fold[1], f.fold[2], f.fold[3]), 2.5]]
+  "I Love You": (f) => [[f.thumbOut, 2], ...up(f, 1, 4), ...down(f, 2, 3), [f.fold[2], 0.5], [f.fold[3], 0.5]],
+  Peace: (f) => [...up(f, 1, 2), ...down(f, 3, 4), [spreadV(f), 2.5], [ramp(f.indexUp, 0.2, 0.6), 1]],
+  Good: (f) => [...down(f, 1, 2, 3, 4), [thumbStraight(f), 1.5], [ramp(f.thumbUp, 0.4, 0.85), 3]],
+  Bad: (f) => [...down(f, 1, 2, 3, 4), [thumbStraight(f), 1.5], [ramp(f.thumbUp, -0.4, -0.85), 3]],
+  Yes: (f) => [...down(f, 1, 2, 3, 4), [thumbIn(f), 1.5], [ramp(f.thumbDepth, -0.02, 0.1), 1.5], [ramp(Math.abs(f.thumbUp), 0.85, 0.5), 1.5]],
+  No: (f) => [[ramp(f.d(4, 8), 0.35, 0.15), 2.5], [ramp(f.d(4, 12), 0.4, 0.18), 2.5], ...down(f, 3, 4)],
+  OK: (f) => [...up(f, 2, 3, 4), [ramp(f.d(4, 8), 0.35, 0.12), 3], [1 - f.ext[1], 1]],
+  "Call Me": (f) => [[f.thumbOut, 2], ...up(f, 4), [f.ext[4], 1.4], ...down(f, 1, 2, 3)]
 };
 
 /** MediaPipe's own gesture model agrees with some of our signs; its score can only raise ours. */
@@ -266,14 +281,20 @@ const MP_BOOST: Record<string, string> = {
   Closed_Fist: "Yes"
 };
 
+/**
+ * Weighted geometric mean of the rules. Unlike a plain average, a rule that clearly fails
+ * (e.g. a finger that should be down is up) drags the whole score down, so wrong signs
+ * can't reach a high % just by matching most of the other rules.
+ */
 function score(rules: Rule[]) {
   let s = 0;
   let w = 0;
   for (const [m, wt] of rules) {
-    s += clamp01(Number.isFinite(m) ? m : 0) * wt;
+    const v = Number.isFinite(m) ? clamp01(m) : 0;
+    s += wt * Math.log(0.04 + 0.96 * v);
     w += wt;
   }
-  return w ? s / w : 0;
+  return w ? Math.exp(s / w) : 0;
 }
 
 /** Scores every sign in the vocabulary for one hand. Sorted best first. */
@@ -287,5 +308,11 @@ export function classify(hand: HandResult, vocab: Vocab = "letters"): Classifica
     if (s) s.score = Math.max(s.score, 0.5 * s.score + 0.5 * hand.gesture.score);
   }
   scores.sort((a, b) => b.score - a.score);
-  return { label: scores[0].label, confidence: scores[0].score, scores };
+  const shape = {
+    // I / J hand: pinky up, other fingers down.
+    pinkyOnly: Math.min(f.ext[4], Math.max(f.fold[1], f.bent[1]), Math.max(f.fold[2], f.bent[2]), Math.max(f.fold[3], f.bent[3])),
+    // Z hand: index pointing, other fingers down.
+    indexOnly: Math.min(f.ext[1], Math.max(f.fold[2], f.bent[2]), Math.max(f.fold[3], f.bent[3]), Math.max(f.fold[4], f.bent[4]))
+  };
+  return { label: scores[0].label, confidence: scores[0].score, scores, shape };
 }

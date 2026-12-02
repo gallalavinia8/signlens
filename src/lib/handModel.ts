@@ -30,8 +30,9 @@ async function create(d: "GPU" | "CPU") {
     runningMode: "VIDEO",
     numHands: 1,
     minHandDetectionConfidence: 0.5,
-    minHandPresenceConfidence: 0.5,
-    minTrackingConfidence: 0.5
+    // Lower presence/tracking thresholds keep the hand during fast motion (J, Z).
+    minHandPresenceConfidence: 0.4,
+    minTrackingConfidence: 0.3
   });
 }
 

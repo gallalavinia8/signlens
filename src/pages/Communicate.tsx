@@ -16,6 +16,7 @@ type Recognition = {
   onresult: ((e: RecognitionResultEvent) => void) | null;
   onend: (() => void) | null;
   onerror: ((e: { error: string }) => void) | null;
+  onaudiostart: (() => void) | null;
 };
 type RecognitionCtor = new () => Recognition;
 type Message = { id: number; from: "them" | "me"; text: string; at: number };
@@ -74,6 +75,8 @@ export function Communicate() {
     }
   });
   const recRef = useRef<Recognition | null>(null);
+  /** True while the user wants captions on. Chrome ends recognition after silence, so we restart it. */
+  const wantRef = useRef(false);
   const audioRef = useRef<{ stream: MediaStream; ctx: AudioContext; raf: number } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -147,6 +150,7 @@ export function Communicate() {
   }
 
   function stopListening() {
+    wantRef.current = false;
     recRef.current?.stop();
     stopMeter();
   }
@@ -172,22 +176,40 @@ export function Communicate() {
       }
       setInterim(live);
     };
+    // Open the level meter only once recognition has the mic, so the two don't fight over it.
+    rec.onaudiostart = () => {
+      if (!audioRef.current) startMeter();
+    };
     rec.onend = () => {
-      setListening(false);
       setInterim("");
+      if (wantRef.current) {
+        // Ended by itself (silence / time limit): keep listening.
+        try {
+          rec.start();
+          return;
+        } catch {
+          /* fall through and stop */
+        }
+      }
+      wantRef.current = false;
+      setListening(false);
       stopMeter();
     };
     rec.onerror = (e) => {
+      // Silence isn't a real error while captions are on; onend will restart.
+      if (e.error === "no-speech" && wantRef.current) return;
       if (e.error !== "aborted") setSpeechError(micError(e.error));
+      wantRef.current = false;
       setListening(false);
       stopMeter();
     };
     recRef.current = rec;
     try {
+      wantRef.current = true;
       rec.start();
       setListening(true);
-      startMeter();
     } catch {
+      wantRef.current = false;
       setSpeechError(micError(""));
     }
   }

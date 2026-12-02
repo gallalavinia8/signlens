@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { estimate, loadHandDetector, tipPosition, type HandResult } from "../lib/handModel";
 import { classify, type SignScore, type Vocab } from "../lib/signRecognizer";
+import { detectMotion, J_WINDOW_MS, Z_WINDOW_MS, type TipSample } from "../lib/motion";
 
 export type HandSignState = {
   /** Sign (letter or word) accepted after it stayed stable for a few frames above the threshold. */
@@ -41,45 +42,6 @@ const initial: HandSignState = {
   hand: null,
   lowConfidence: false
 };
-
-type TipSample = { t: number; x: number; y: number; size: number };
-
-// --- J / Z: motion letters --------------------------------------------------
-// The static recognizer sees the starting hand shape (I for J, an index point for Z).
-// We then look at the fingertip path over the last ~1.2 s to decide if it was traced.
-function pathStats(path: TipSample[]) {
-  let travel = 0;
-  let reversals = 0;
-  let lastDir = 0;
-  for (let i = 1; i < path.length; i++) {
-    const dx = path[i].x - path[i - 1].x;
-    const dy = path[i].y - path[i - 1].y;
-    travel += Math.hypot(dx, dy);
-    if (Math.abs(dx) > 0.004) {
-      const dir = Math.sign(dx);
-      if (lastDir && dir !== lastDir) reversals++;
-      lastDir = dir;
-    }
-  }
-  const size = path.reduce((s, p) => s + p.size, 0) / Math.max(1, path.length);
-  const first = path[0];
-  const lastP = path[path.length - 1];
-  return { travel: travel / (size || 1), reversals, dy: (lastP.y - first.y) / (size || 1), dx: (lastP.x - first.x) / (size || 1) };
-}
-
-function detectMotion(base: string, pinky: TipSample[], index: TipSample[]): string | null {
-  if ((base === "I" || base === "J") && pinky.length >= 8) {
-    const s = pathStats(pinky);
-    // J: pinky sweeps down and curls sideways.
-    if (s.travel > 0.9 && s.dy > 0.25 && Math.abs(s.dx) > 0.2) return "J";
-  }
-  if ((base === "D" || base === "X" || base === "Z" || base === "G") && index.length >= 10) {
-    const s = pathStats(index);
-    // Z: index draws across, back diagonally, and across again (two direction changes).
-    if (s.travel > 1.6 && s.reversals >= 2 && s.dy > 0.2) return "Z";
-  }
-  return null;
-}
 
 export function useHandSign(video: HTMLVideoElement | null, opts: Options = {}): HandSignState {
   const { enabled = true, stableFrames = 6, minConfidence = 0.78, fps = 20, vocab = "letters" } = opts;
@@ -142,8 +104,11 @@ export function useHandSign(video: HTMLVideoElement | null, opts: Options = {}):
         noHand++;
         streak = 0;
         streakLetter = null;
-        pinkyPath.length = 0;
-        indexPath.length = 0;
+        // A fast J / Z can lose the hand for a frame or two; keep the path unless it's really gone.
+        if (noHand >= 5) {
+          pinkyPath.length = 0;
+          indexPath.length = 0;
+        }
         ema.clear();
         if (noHand >= 3) released = true;
         setState((s) => ({ ...s, hand: null, handDetected: false, letter: null, rawLetter: null, confidence: 0, top: [], lowConfidence: false }));
@@ -164,16 +129,16 @@ export function useHandSign(video: HTMLVideoElement | null, opts: Options = {}):
 
       const w = video!.videoWidth;
       const h = video!.videoHeight;
-      pinkyPath.push({ t: now, ...tipPosition(hand, 20, w, h) });
-      indexPath.push({ t: now, ...tipPosition(hand, 8, w, h) });
-      while (pinkyPath.length && now - pinkyPath[0].t > 1200) pinkyPath.shift();
-      while (indexPath.length && now - indexPath[0].t > 1200) indexPath.shift();
+      pinkyPath.push({ t: now, ...tipPosition(hand, 20, w, h), shape: raw.shape.pinkyOnly });
+      indexPath.push({ t: now, ...tipPosition(hand, 8, w, h), shape: raw.shape.indexOnly });
+      while (pinkyPath.length && now - pinkyPath[0].t > J_WINDOW_MS) pinkyPath.shift();
+      while (indexPath.length && now - indexPath[0].t > Z_WINDOW_MS) indexPath.shift();
 
       let candidate = pred.confidence >= minConfidence ? pred.letter : null;
       let conf = pred.confidence;
 
-      const motion = vocab === "letters" ? detectMotion(pred.letter, pinkyPath, indexPath) : null;
-      if (motion && pred.confidence >= minConfidence * 0.75) {
+      const motion = vocab === "letters" ? detectMotion(pinkyPath, indexPath) : null;
+      if (motion) {
         candidate = motion;
         conf = Math.max(pred.confidence, minConfidence);
         pinkyPath.length = 0;
