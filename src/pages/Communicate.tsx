@@ -36,6 +36,38 @@ function getCtor(): RecognitionCtor | undefined {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition;
 }
 
+/** Phones/tablets: the mic can only be used by one thing at a time and "continuous" recognition is unreliable. */
+const isMobile = typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+
+/** Best voice for a language: exact match, then same base language (fil-PH -> fil), else none. */
+function pickVoice(voices: SpeechSynthesisVoice[], lang: string, preferred: string) {
+  const chosen = voices.find((v) => v.name === preferred);
+  if (chosen) return chosen;
+  const norm = (l: string) => l.toLowerCase().replace("_", "-");
+  const want = norm(lang);
+  return (
+    voices.find((v) => norm(v.lang) === want) ??
+    voices.find((v) => norm(v.lang).split("-")[0] === want.split("-")[0]) ??
+    null
+  );
+}
+
+/** Chrome cuts off utterances longer than ~15s, so speak long text sentence by sentence. */
+function chunkText(text: string, max = 180): string[] {
+  const parts = text.match(/[^.!?]+[.!?]*\s*/g) ?? [text];
+  const out: string[] = [];
+  let cur = "";
+  for (const p of parts) {
+    if ((cur + p).length > max && cur) {
+      out.push(cur.trim());
+      cur = "";
+    }
+    cur += p;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
 function micError(code: string) {
   switch (code) {
     case "not-allowed":
@@ -79,6 +111,9 @@ export function Communicate() {
   const wantRef = useRef(false);
   const audioRef = useRef<{ stream: MediaStream; ctx: AudioContext; raf: number } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  /** Keeps utterances referenced so Chrome doesn't garbage-collect them mid-speech (then onend never fires). */
+  const utterRef = useRef<SpeechSynthesisUtterance[]>([]);
+  const speakTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => {
     try {
@@ -166,7 +201,8 @@ export function Communicate() {
     const rec = new Ctor();
     rec.lang = lang;
     rec.interimResults = true;
-    rec.continuous = true;
+    // Android Chrome repeats results in continuous mode; one phrase at a time + auto-restart works everywhere.
+    rec.continuous = !isMobile;
     rec.onresult = (e) => {
       let live = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -177,19 +213,26 @@ export function Communicate() {
       setInterim(live);
     };
     // Open the level meter only once recognition has the mic, so the two don't fight over it.
+    // On phones the meter would take the mic away from recognition, so it's desktop only.
     rec.onaudiostart = () => {
-      if (!audioRef.current) startMeter();
+      if (!isMobile && !audioRef.current) startMeter();
     };
     rec.onend = () => {
       setInterim("");
       if (wantRef.current) {
-        // Ended by itself (silence / time limit): keep listening.
-        try {
-          rec.start();
-          return;
-        } catch {
-          /* fall through and stop */
-        }
+        // Ended by itself (silence / time limit / end of phrase): keep listening.
+        // A short pause first: restarting inside onend is ignored by some mobile browsers.
+        setTimeout(() => {
+          if (!wantRef.current) return;
+          try {
+            rec.start();
+          } catch {
+            wantRef.current = false;
+            setListening(false);
+            stopMeter();
+          }
+        }, 250);
+        return;
       }
       wantRef.current = false;
       setListening(false);
@@ -217,16 +260,43 @@ export function Communicate() {
   function speak(text: string, log = true) {
     const t = text.trim();
     if (!t || !("speechSynthesis" in window)) return;
-    const u = new SpeechSynthesisUtterance(t);
-    u.lang = lang;
-    u.rate = settings.speechRate;
-    const v = voices.find((x) => x.name === voice);
-    if (v) u.voice = v;
-    u.onend = () => setSpeaking(null);
-    u.onerror = () => setSpeaking(null);
-    window.speechSynthesis.cancel();
+    const synth = window.speechSynthesis;
+    const v = pickVoice(voices.length ? voices : synth.getVoices(), lang, voice);
+
+    const utterances = chunkText(t).map((part) => {
+      const u = new SpeechSynthesisUtterance(part);
+      // Only set a language we have a voice for; an unknown one (e.g. Filipino on Windows) is silent.
+      if (v) {
+        u.voice = v;
+        u.lang = v.lang;
+      }
+      u.rate = settings.speechRate;
+      return u;
+    });
+    const done = () => {
+      clearTimeout(speakTimerRef.current);
+      utterRef.current = [];
+      setSpeaking(null);
+    };
+    const last = utterances[utterances.length - 1];
+    last.onend = done;
+    utterances.forEach((u) => (u.onerror = done));
+    utterRef.current = utterances;
+
+    // Chrome drops speak() called right after cancel(), so cancel first and speak a moment later.
+    const wasBusy = synth.speaking || synth.pending;
+    if (wasBusy) synth.cancel();
     setSpeaking(t);
-    window.speechSynthesis.speak(u);
+    setTimeout(
+      () => {
+        synth.resume(); // Chrome can get stuck "paused" after a tab switch
+        utterances.forEach((u) => synth.speak(u));
+      },
+      wasBusy ? 120 : 0
+    );
+    // Safety net: if the browser never reports the end, don't leave the button stuck on "Speaking…".
+    clearTimeout(speakTimerRef.current);
+    speakTimerRef.current = setTimeout(done, 3000 + (t.length * 90) / settings.speechRate);
     if (log) add("me", t);
   }
 
