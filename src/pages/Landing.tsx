@@ -50,6 +50,22 @@ export function Landing() {
           </div>
         </section>
 
+        <section className="border-t border-line">
+  <div className="mx-auto max-w-6xl px-5 py-16 md:px-8">
+    <video
+      className="w-full rounded-2xl ring-1 ring-lilac/40"
+      src="/showreel.mp4"
+      poster="/showreel-poster.jpg"
+      autoPlay
+      muted
+      loop
+      playsInline
+      controls
+      preload="metadata"
+      aria-label="SignLens showreel: letters of the alphabet turning into ASL handshapes"
+    />
+  </div>
+</section>
         <section id="features" className="border-t border-line">
           <div className="mx-auto grid max-w-6xl gap-10 px-5 py-16 md:grid-cols-3 md:px-8">
             {features.map((f) =>

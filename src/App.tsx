@@ -5,6 +5,7 @@ import { RequireAuth } from "./components/RequireAuth";
 import { SettingsProvider } from "./store/settings";
 import { ProgressProvider } from "./store/progress";
 import { Landing } from "./pages/Landing";
+import { Intro } from "./pages/Intro";
 import { Login } from "./pages/Login";
 import { Register } from "./pages/Register";
 import { Dashboard } from "./pages/Dashboard";
@@ -24,7 +25,8 @@ export function App() {
       <ProgressProvider>
         <BrowserRouter>
           <Routes>
-            <Route path="/" element={<Landing />} />
+            <Route path="/" element={<Intro />} />
+            <Route path="/home" element={<Landing />} />
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
             <Route
