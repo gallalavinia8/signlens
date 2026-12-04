@@ -22,8 +22,12 @@ export function Register() {
     if (form.password !== form.confirm) return setError("Passwords don't match.");
     setError("");
     setLoading(true);
-    await register(form.name, form.email, form.password);
-    navigate("/dashboard");
+    const err = await register(form.name, form.email, form.password);
+    if (err) {
+      setLoading(false);
+      return setError(err);
+    }
+    navigate("/dashboard", { replace: true });
   }
 
   return (

@@ -1,6 +1,24 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { MotionConfig } from "framer-motion";
-import { readJSON, removeKey, sha256, writeJSON } from "../lib/storage";
+import {
+  browserSessionPersistence,
+  createUserWithEmailAndPassword,
+  EmailAuthProvider,
+  indexedDBLocalPersistence,
+  onAuthStateChanged,
+  reauthenticateWithCredential,
+  sendPasswordResetEmail,
+  setPersistence,
+  signInWithEmailAndPassword,
+  signOut,
+  updatePassword,
+  updateProfile,
+  type User
+} from "firebase/auth";
+import { doc, serverTimestamp, setDoc } from "firebase/firestore";
+import { auth, db } from "../lib/firebase";
+import { LEGACY_KEYS, startCloudSync, stopCloudSync } from "../lib/cloudSync";
+import { onRemoteData, readJSON, removeKey, writeJSON } from "../lib/storage";
 
 export type Settings = {
   name: string;
@@ -17,8 +35,6 @@ export type Settings = {
 };
 
 const KEY = "signlens.settings";
-const ACCOUNT_KEY = "signlens.account";
-const SESSION_KEY = "signlens.session";
 
 const defaults: Settings = {
   name: "",
@@ -34,27 +50,91 @@ const defaults: Settings = {
   devMode: false
 };
 
-type Account = { email: string; passwordHash: string } | null;
-
 type Ctx = {
   settings: Settings;
   update: (patch: Partial<Settings>) => void;
   firstName: string;
   initials: string;
-  register: (name: string, email: string, password: string) => Promise<void>;
-  login: (email: string, password: string) => Promise<string | null>;
-  logout: () => void;
+  /** Firebase user, or null when signed out. */
+  user: User | null;
+  /** false until Firebase has told us whether someone is signed in (and their data is pulled). */
+  authReady: boolean;
+  register: (name: string, email: string, password: string) => Promise<string | null>;
+  login: (email: string, password: string, remember?: boolean) => Promise<string | null>;
+  logout: () => Promise<void>;
   changePassword: (current: string, next: string) => Promise<string | null>;
+  updateName: (name: string) => Promise<string | null>;
+  resetPassword: (email: string) => Promise<string | null>;
   hasAccount: boolean;
 };
 
 const SettingsContext = createContext<Ctx | null>(null);
 
+/** Turns Firebase error codes into messages a learner can act on. */
+export function authErrorMessage(err: unknown): string {
+  const code = (err as { code?: string })?.code ?? "";
+  switch (code) {
+    case "auth/invalid-email":
+      return "Please enter a valid email address.";
+    case "auth/missing-password":
+      return "Enter your password.";
+    case "auth/weak-password":
+      return "Password must be at least 8 characters.";
+    case "auth/email-already-in-use":
+      return "An account with this email already exists. Log in instead.";
+    case "auth/invalid-credential":
+    case "auth/invalid-login-credentials":
+    case "auth/wrong-password":
+    case "auth/user-not-found":
+      return "Incorrect email or password.";
+    case "auth/too-many-requests":
+      return "Too many attempts. Please wait a moment and try again.";
+    case "auth/network-request-failed":
+      return "No internet connection. Check your connection and try again.";
+    case "auth/requires-recent-login":
+      return "Please log out and log in again, then retry.";
+    default:
+      return "Something went wrong. Please try again.";
+  }
+}
+
+const withTimeout = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<void>((r) => setTimeout(r, ms))]);
+
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<Settings>(() => readJSON(KEY, defaults));
-  const [account, setAccount] = useState<Account>(() => readJSON<{ email: string; passwordHash: string }>(ACCOUNT_KEY, { email: "", passwordHash: "" }));
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
 
   useEffect(() => writeJSON(KEY, settings), [settings]);
+
+  // Data replaced by the cloud (another device) or cleared on logout: re-read it.
+  useEffect(() => onRemoteData(KEY, () => setSettings(readJSON(KEY, defaults))), []);
+
+  // Firebase session. Accounts used to live only in this browser; those keys
+  // (with password hashes) are removed so they never linger or get uploaded.
+  useEffect(() => {
+    LEGACY_KEYS.forEach(removeKey);
+    return onAuthStateChanged(auth, async (u) => {
+      if (u) {
+        try {
+          // Wait for the user's data before showing the app (max 6s, e.g. slow/offline).
+          await withTimeout(startCloudSync(u.uid), 6000);
+        } catch (err) {
+          console.warn("[auth] cloud sync failed, using this device's data", err);
+        }
+        setSettings((s) => ({ ...s, name: s.name || u.displayName || "", email: u.email ?? s.email }));
+        void setDoc(
+          doc(db, "users", u.uid),
+          u.displayName
+            ? { email: u.email, displayName: u.displayName, lastLoginAt: serverTimestamp() }
+            : { email: u.email, lastLoginAt: serverTimestamp() },
+          { merge: true }
+        ).catch(() => {});
+      }
+      setUser(u);
+      setAuthReady(true);
+    });
+  }, []);
 
   // Global accessibility switches.
   useEffect(() => {
@@ -66,45 +146,74 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const update = useCallback((patch: Partial<Settings>) => setSettings((s) => ({ ...s, ...patch })), []);
 
   const register = useCallback(async (name: string, email: string, password: string) => {
-    const acc = { email: email.trim().toLowerCase(), passwordHash: await sha256(password) };
-    writeJSON(ACCOUNT_KEY, acc);
-    writeJSON(SESSION_KEY, { email: acc.email, at: Date.now() });
-    setAccount(acc);
-    setSettings((s) => ({ ...s, name: name.trim(), email: email.trim() }));
+    try {
+      await setPersistence(auth, indexedDBLocalPersistence);
+      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      const displayName = name.trim();
+      await updateProfile(cred.user, { displayName });
+      setSettings((s) => ({ ...s, name: displayName, email: cred.user.email ?? email.trim() }));
+      void setDoc(
+        doc(db, "users", cred.user.uid),
+        { email: cred.user.email, displayName, createdAt: serverTimestamp() },
+        { merge: true }
+      ).catch(() => {});
+      return null;
+    } catch (err) {
+      return authErrorMessage(err);
+    }
   }, []);
 
-  const login = useCallback(
-    async (email: string, password: string) => {
-      const e = email.trim().toLowerCase();
-      // Accounts are stored in this browser only (no backend). If none exists yet,
-      // the first login creates one so the app stays usable on a fresh device.
-      if (account?.passwordHash && account.email) {
-        if (account.email !== e) return "No account with that email on this device. Sign up first.";
-        if ((await sha256(password)) !== account.passwordHash) return "Incorrect password.";
-      } else {
-        const acc = { email: e, passwordHash: await sha256(password) };
-        writeJSON(ACCOUNT_KEY, acc);
-        setAccount(acc);
-        setSettings((s) => ({ ...s, email: s.email || email.trim() }));
-      }
-      writeJSON(SESSION_KEY, { email: e, at: Date.now() });
+  const login = useCallback(async (email: string, password: string, remember = true) => {
+    try {
+      // "Remember me" off: the session ends when the browser/tab is closed.
+      await setPersistence(auth, remember ? indexedDBLocalPersistence : browserSessionPersistence);
+      await signInWithEmailAndPassword(auth, email.trim(), password);
       return null;
-    },
-    [account]
-  );
+    } catch (err) {
+      return authErrorMessage(err);
+    }
+  }, []);
 
-  const logout = useCallback(() => removeKey(SESSION_KEY), []);
+  const logout = useCallback(async () => {
+    await stopCloudSync(); // save pending changes, then clear this user's data from the device
+    await signOut(auth);
+  }, []);
 
-  const changePassword = useCallback(
-    async (current: string, next: string) => {
-      if (account?.passwordHash && (await sha256(current)) !== account.passwordHash) return "Current password is incorrect.";
-      const acc = { email: account?.email || settings.email.toLowerCase(), passwordHash: await sha256(next) };
-      writeJSON(ACCOUNT_KEY, acc);
-      setAccount(acc);
+  const changePassword = useCallback(async (current: string, next: string) => {
+    const u = auth.currentUser;
+    if (!u?.email) return "You're not logged in.";
+    try {
+      await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email, current));
+      await updatePassword(u, next);
       return null;
-    },
-    [account, settings.email]
-  );
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === "auth/invalid-credential" || code === "auth/wrong-password") return "Current password is incorrect.";
+      return authErrorMessage(err);
+    }
+  }, []);
+
+  const updateName = useCallback(async (name: string) => {
+    const u = auth.currentUser;
+    setSettings((s) => ({ ...s, name }));
+    if (!u) return null;
+    try {
+      await updateProfile(u, { displayName: name });
+      void setDoc(doc(db, "users", u.uid), { displayName: name }, { merge: true }).catch(() => {});
+      return null;
+    } catch (err) {
+      return authErrorMessage(err);
+    }
+  }, []);
+
+  const resetPassword = useCallback(async (email: string) => {
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      return null;
+    } catch (err) {
+      return authErrorMessage(err);
+    }
+  }, []);
 
   const value = useMemo<Ctx>(() => {
     const parts = settings.name.trim().split(/\s+/).filter(Boolean);
@@ -115,13 +224,17 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       update,
       firstName,
       initials,
+      user,
+      authReady,
       register,
       login,
       logout,
       changePassword,
-      hasAccount: !!account?.passwordHash
+      updateName,
+      resetPassword,
+      hasAccount: !!user
     };
-  }, [settings, update, register, login, logout, changePassword, account]);
+  }, [settings, update, user, authReady, register, login, logout, changePassword, updateName, resetPassword]);
 
   return (
     <SettingsContext.Provider value={value}>

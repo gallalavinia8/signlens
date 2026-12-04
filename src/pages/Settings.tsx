@@ -7,8 +7,9 @@ import { Button, Field, Notice, PageHeader, Switch } from "../components/ui";
 import { useSettings, type Settings as S } from "../store/settings";
 import { languages } from "./Communicate";
 import { useScreenInit } from "../useScreenInit.js";
+import { addDemoMonth, removeDemoMonth } from "../lib/demoData";
 
-type Section = "profile" | "password" | "notifications" | "accessibility" | "camera" | "language";
+type Section = "profile" | "password" | "notifications" | "accessibility" | "camera" | "language" | "demo";
 
 const sections: { id: Section; label: string }[] = [
   { id: "profile", label: "Profile" },
@@ -16,8 +17,19 @@ const sections: { id: Section; label: string }[] = [
   { id: "notifications", label: "Notifications" },
   { id: "accessibility", label: "Accessibility" },
   { id: "camera", label: "Camera" },
-  { id: "language", label: "Language" }
+  { id: "language", label: "Language" },
+  { id: "demo", label: "Demo data" }
 ];
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** The month before the current one, e.g. November when it's December. */
+function previousMonth() {
+  const d = new Date();
+  d.setDate(1);
+  d.setMonth(d.getMonth() - 1);
+  return { year: d.getFullYear(), month: d.getMonth() };
+}
 
 type BoolKey = { [K in keyof S]: S[K] extends boolean ? K : never }[keyof S];
 const toggles: Record<"notifications" | "accessibility", { id: BoolKey; label: string; hint: string }[]> = {
@@ -32,21 +44,21 @@ const toggles: Record<"notifications" | "accessibility", { id: BoolKey; label: s
   ]
 };
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 export function Settings() {
   const screenInit = useScreenInit() as { section?: Section };
   const [section, setSection] = useState<Section>(screenInit.section ?? "profile");
-  const { settings, update, initials, changePassword, logout } = useSettings();
+  const { settings, initials, update, changePassword, updateName, logout } = useSettings();
   const navigate = useNavigate();
   const [name, setName] = useState(settings.name);
-  const [email, setEmail] = useState(settings.email);
+  const email = settings.email;
   const [pw, setPw] = useState({ current: "", next: "", confirm: "" });
   const [msg, setMsg] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
 
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [permission, setPermission] = useState<string>("unknown");
   const [testing, setTesting] = useState(false);
+  const [demoMonth] = useState(previousMonth);
+  const [demoUntilYesterday, setDemoUntilYesterday] = useState(true);
 
   useEffect(() => setMsg(null), [section]);
   useEffect(() => {
@@ -79,11 +91,11 @@ export function Settings() {
     };
   }, [section]);
 
-  function saveProfile(e: React.FormEvent) {
+  async function saveProfile(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim()) return setMsg({ tone: "danger", text: "Please enter your name." });
-    if (email && !EMAIL_RE.test(email)) return setMsg({ tone: "danger", text: "Please enter a valid email address." });
-    update({ name: name.trim(), email: email.trim() });
+    const err = await updateName(name.trim());
+    if (err) return setMsg({ tone: "danger", text: err });
     setMsg({ tone: "success", text: "Profile saved." });
   }
 
@@ -122,9 +134,9 @@ export function Settings() {
             </button>
           ))}
           <button
-            onClick={() => {
-              logout();
-              navigate("/login");
+            onClick={async () => {
+              await logout();
+              navigate("/login", { replace: true });
             }}
             className="mt-2 inline-flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-sm text-danger hover:bg-danger/10 md:mt-6"
           >
@@ -145,7 +157,10 @@ export function Settings() {
                 </div>
               </div>
               <Field id="name" label="Full name" value={name} onChange={(e) => setName(e.target.value)} />
-              <Field id="email" label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              <div className="space-y-1.5">
+                <Field id="email" label="Email" type="email" value={settings.email} readOnly disabled className="opacity-70" />
+                <p className="text-xs text-subtle">This is the email you log in with, so it can't be changed here.</p>
+              </div>
               <SaveRow />
             </form>
           )}
@@ -229,6 +244,52 @@ export function Settings() {
                 <span className="mb-1.5 block font-medium text-ink">Speech speed: {settings.speechRate}×</span>
                 <input type="range" min={0.5} max={1.75} step={0.25} value={settings.speechRate} onChange={(e) => update({ speechRate: Number(e.target.value) })} className="w-full accent-[rgb(var(--c-accent))]" />
               </label>
+            </div>
+          )}
+
+          {section === "demo" && (
+            <div className="space-y-6">
+              <div>
+                <p className="text-sm font-medium text-ink">
+                  Sample progress for {MONTHS[demoMonth.month]} {demoMonth.year}
+                </p>
+                <p className="mt-1 text-sm text-muted">
+                  Fills the month with realistic practice sessions, quiz scores and letters learned, for demos and presentations. It is saved to
+                  your account like real progress.
+                </p>
+              </div>
+              <label className="flex items-center gap-2 text-sm text-ink">
+                <input
+                  type="checkbox"
+                  checked={demoUntilYesterday}
+                  onChange={(e) => setDemoUntilYesterday(e.target.checked)}
+                  className="h-4 w-4 rounded border-line accent-accent"
+                />
+                Continue until yesterday (keeps the streak going)
+              </label>
+              <div className="flex flex-wrap gap-3">
+                <Button
+                  type="button"
+                  onClick={() => {
+                    const r = addDemoMonth(demoMonth.year, demoMonth.month, demoUntilYesterday);
+                    setMsg({ tone: "success", text: `Added ${r.days} study days, ${r.attempts} practice attempts and ${r.quizzes} quizzes.` });
+                  }}
+                >
+                  Add sample progress
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    if (!window.confirm(`Remove all progress dated in ${MONTHS[demoMonth.month]}${demoUntilYesterday ? " up to yesterday" : ""}?`)) return;
+                    removeDemoMonth(demoMonth.year, demoMonth.month, demoUntilYesterday);
+                    setMsg({ tone: "success", text: "Sample progress removed." });
+                  }}
+                >
+                  Remove it
+                </Button>
+              </div>
+              <p className="text-xs text-subtle">Adding again replaces the sample instead of doubling it. Today's real progress is never touched.</p>
             </div>
           )}
 

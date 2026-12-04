@@ -48,9 +48,9 @@ export function AppLayout() {
   const location = useLocation();
   const { settings, initials, logout } = useSettings();
   const user = { name: settings.name || "Guest learner", email: settings.email || "Not signed in" };
-  const doLogout = () => {
-    logout();
-    navigate("/login");
+  const doLogout = async () => {
+    await logout();
+    navigate("/login", { replace: true });
   };
 
   useEffect(() => {

@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { alphabet } from "../data/alphabet";
-import { dayKey, readJSON, writeJSON } from "../lib/storage";
+import { dayKey, onRemoteData, readJSON, writeJSON } from "../lib/storage";
 
 export type Attempt = { letter: string; accuracy: number; date: string };
 export type QuizResult = { score: number; total: number; mode: string; date: string };
@@ -59,6 +59,8 @@ export function ProgressProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => setReady(true), []);
   useEffect(() => writeJSON(KEY, data), [data]);
+  // Progress synced from another device (or cleared on logout): re-read it.
+  useEffect(() => onRemoteData(KEY, () => setData(readJSON(KEY, empty))), []);
 
   const setLearned = useCallback((letter: string, learned: boolean) => {
     setData((d) => {

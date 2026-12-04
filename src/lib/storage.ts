@@ -18,12 +18,48 @@ export function readRaw<T>(key: string, fallback: T): T {
   }
 }
 
+// --- Cloud sync hooks -------------------------------------------------------
+// cloudSync.ts listens to every local write so it can mirror it to Firestore,
+// and fires REMOTE_DATA_EVENT when cloud data replaced a key so stores re-read it.
+type WriteListener = (key: string, raw: string | null) => void;
+const writeListeners = new Set<WriteListener>();
+
+export function onLocalWrite(cb: WriteListener): () => void {
+  writeListeners.add(cb);
+  return () => {
+    writeListeners.delete(cb);
+  };
+}
+
+function emitWrite(key: string, raw: string | null) {
+  writeListeners.forEach((cb) => {
+    try {
+      cb(key, raw);
+    } catch {
+      /* a listener must never break a save */
+    }
+  });
+}
+
+export const REMOTE_DATA_EVENT = "signlens:remote-data";
+
+/** Runs `cb` whenever data for `key` was replaced by data from the cloud (or cleared on logout). */
+export function onRemoteData(key: string, cb: () => void): () => void {
+  const handler = (e: Event) => {
+    if ((e as CustomEvent<string>).detail === key) cb();
+  };
+  window.addEventListener(REMOTE_DATA_EVENT, handler);
+  return () => window.removeEventListener(REMOTE_DATA_EVENT, handler);
+}
+
 export function writeJSON(key: string, value: unknown) {
+  const raw = JSON.stringify(value);
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    localStorage.setItem(key, raw);
   } catch {
     /* ignore quota / disabled storage */
   }
+  emitWrite(key, raw);
 }
 
 export function removeKey(key: string) {
@@ -32,6 +68,7 @@ export function removeKey(key: string) {
   } catch {
     /* ignore */
   }
+  emitWrite(key, null);
 }
 
 export async function sha256(text: string): Promise<string> {

@@ -1,6 +1,7 @@
 import React from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppLayout } from "./components/AppLayout";
+import { RequireAuth } from "./components/RequireAuth";
 import { SettingsProvider } from "./store/settings";
 import { ProgressProvider } from "./store/progress";
 import { Landing } from "./pages/Landing";
@@ -26,7 +27,12 @@ export function App() {
             <Route path="/" element={<Landing />} />
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
-            <Route element={<AppLayout />}>
+            <Route
+              element={
+                <RequireAuth>
+                  <AppLayout />
+                </RequireAuth>
+              }>
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/learn" element={<Learn />} />
               <Route path="/learn/:letter" element={<LetterDetail />} />

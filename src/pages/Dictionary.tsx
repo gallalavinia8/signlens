@@ -4,7 +4,7 @@ import { ChevronDownIcon, SearchIcon, StarIcon } from "lucide-react";
 import { Highlight, PageHeader } from "../components/ui";
 import { SignMedia } from "../components/HandSign";
 import { allSigns, findSign, signCategories, type Sign } from "../data/signs";
-import { readRaw, writeJSON } from "../lib/storage";
+import { onRemoteData, readRaw, writeJSON } from "../lib/storage";
 
 const FAV_KEY = "signlens.favorites";
 const chips = ["Favorites", ...signCategories];
@@ -17,6 +17,7 @@ export function Dictionary() {
   const [favorites, setFavorites] = useState<string[]>(() => readRaw<string[]>(FAV_KEY, []));
 
   useEffect(() => writeJSON(FAV_KEY, favorites), [favorites]);
+  useEffect(() => onRemoteData(FAV_KEY, () => setFavorites(readRaw<string[]>(FAV_KEY, []))), []);
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
