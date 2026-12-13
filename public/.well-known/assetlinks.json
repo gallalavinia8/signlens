@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.vercel.signlens_delta.twa",
+        "sha256_cert_fingerprints": ["C9:CD:BE:C4:98:1B:41:A1:A0:94:8A:0C:C3:C0:3F:16:2B:68:BB:F9:57:76:AA:BA:D0:3D:CC:49:C1:93:04:14"]
+      }
+    }]
